@@ -104,6 +104,7 @@ enum Quarantine {
             count += 1
         }
         try clear(root)
+        guard FileManager.default.isDirectory(root) else { return count }
         var enumerationError: Error?
         guard let enumerator = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil,
             errorHandler: { _, error in enumerationError = error; return false }) else {

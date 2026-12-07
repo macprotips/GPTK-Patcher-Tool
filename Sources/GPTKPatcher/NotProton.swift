@@ -161,30 +161,40 @@ enum NotProton {
         guard !runners.contains(where: isRunning) else { throw busy }
 
         let prefix = sharedSupport + "/"
-        var paths = [receipt.gptkDirectory, receipt.stockBackup, receipt.dxmtStock].compactMap { $0 }
+        var paths = [receipt.gptkDirectory, receipt.stockBackup, receipt.dxmtStock, receipt.dxvkStock].compactMap { $0 }
         if receipt.dxmtStock != nil { paths.append(prefix + "lib/dxmt") }
+        if receipt.dxvkStock != nil { paths.append(prefix + "lib/dxvk") }
         for slot in receipt.moltenVKSlots ?? [] { paths += [slot, slot + ".stock"] }
         let items = paths.filter { $0.hasPrefix(prefix) }.map { String($0.dropFirst(prefix.count)) }
-            + [PatchedAppRegistry.receiptName]
+            + kosmicKrispItems + [PatchedAppRegistry.receiptName]
 
-        struct Swap { let staged, target, old: URL }
+        // A nil staged copy takes the target out: KosmicKrisp, once the app no longer has it.
+        struct Swap { let staged: URL?; let target, old: URL }
         var swaps: [Swap] = []
-        defer { swaps.forEach { try? fm.removeItem(at: $0.staged) } }
+        defer { swaps.forEach { if let staged = $0.staged { try? fm.removeItem(at: staged) } } }
         for runner in runners {
-            for item in items where FileSafety.exists(source.appendingPathComponent(item)) {
+            // Only what this app put there is taken out again.
+            let hadKosmicKrisp = PatchReceipt.read(runner.appendingPathComponent(PatchedAppRegistry.receiptName))?.kosmicKrispBuild != nil
+            for item in items {
                 let target = runner.appendingPathComponent(item)
                 try FileSafety.requireContained(target, in: runner)
                 let folder = target.deletingLastPathComponent()
+                let old = folder.appendingPathComponent(".\(target.lastPathComponent).old")
+                guard FileSafety.exists(source.appendingPathComponent(item)) else {
+                    if kosmicKrispItems.contains(item), hadKosmicKrisp, FileSafety.exists(target) {
+                        swaps.append(Swap(staged: nil, target: target, old: old))
+                    }
+                    continue
+                }
                 // Only what the runner already has room for: no folder is created in it.
                 guard fm.isDirectory(folder) else { continue }
-                let swap = Swap(staged: folder.appendingPathComponent(".\(target.lastPathComponent).new"), target: target,
-                                old: folder.appendingPathComponent(".\(target.lastPathComponent).old"))
-                try? fm.removeItem(at: swap.staged)
-                swaps.append(swap)
-                try fm.copyItem(at: source.appendingPathComponent(item), to: swap.staged)
+                let staged = folder.appendingPathComponent(".\(target.lastPathComponent).new")
+                try? fm.removeItem(at: staged)
+                swaps.append(Swap(staged: staged, target: target, old: old))
+                try fm.copyItem(at: source.appendingPathComponent(item), to: staged)
                 // As NotProton does to what it copies.
                 for marker in ["com.apple.quarantine", "com.apple.provenance"] {
-                    _ = try? Shell.run("/usr/bin/xattr", ["-r", "-d", marker, swap.staged.path])
+                    _ = try? Shell.run("/usr/bin/xattr", ["-r", "-d", marker, staged.path])
                 }
             }
         }
@@ -197,7 +207,7 @@ enum NotProton {
                 try? fm.removeItem(at: swap.old)
                 if FileSafety.exists(swap.target) { try fm.moveItem(at: swap.target, to: swap.old) }
                 made.append(swap)
-                try fm.moveItem(at: swap.staged, to: swap.target)
+                if let staged = swap.staged { try fm.moveItem(at: staged, to: swap.target) }
             }
         } catch {
             for swap in made.reversed() {
@@ -209,6 +219,10 @@ enum NotProton {
         swaps.forEach { try? fm.removeItem(at: $0.old) }
         return true
     }
+
+    /// Where KosmicKrisp lives, relative to the runner. Not in the receipt's paths, since a
+    /// removal has to reach the runner too.
+    static let kosmicKrispItems = ["lib/wine/x86_64-unix/libMoltenVK.dylib", "lib64/kosmickrisp"]
 
     /// True when one of NotProton's copies of `app` does not carry the patch the app has.
     static func isBehind(_ app: URL, runners: [URL]) -> Bool {

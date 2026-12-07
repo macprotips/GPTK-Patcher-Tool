@@ -14,6 +14,11 @@ APP="build/GPTK Patcher Tool.app"
 VERSION="$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$APP/Contents/Info.plist")"
 
 echo "Signing with ${IDENTITY}..."
+# A release without these would tell everyone who adds KosmicKrisp to download the app again.
+for part in libvulkan.1.dylib libMoltenVK.dylib vulkan-probe; do
+    file="$APP/Contents/Resources/KosmicKrisp/$part"
+    lipo -archs "$file" 2>/dev/null | grep -q x86_64 || { echo "Missing or not x86_64: $file. Run scripts/build-vulkan-loader.sh first." >&2; exit 1; }
+done
 # Nested code first: a library inside Resources is signed in its own right, and notarization
 # rejects the whole app if it is not, with its own hardened runtime and secure timestamp.
 find "$APP/Contents/Resources" -name '*.dylib' -print0 2>/dev/null |
@@ -21,6 +26,9 @@ find "$APP/Contents/Resources" -name '*.dylib' -print0 2>/dev/null |
         echo "  $(basename "$(dirname "$lib")")/$(basename "$lib")"
         codesign --force --options runtime --timestamp --sign "$IDENTITY" "$lib"
     done
+# The probe loads KosmicKrisp builds signed by others, so it may not enforce library validation.
+codesign --force --options runtime --timestamp --entitlements kosmickrisp/probe.entitlements \
+    --sign "$IDENTITY" "$APP/Contents/Resources/KosmicKrisp/vulkan-probe"
 codesign --force --options runtime --timestamp --sign "$IDENTITY" "$APP"
 codesign --verify --strict --verbose=2 "$APP"
 

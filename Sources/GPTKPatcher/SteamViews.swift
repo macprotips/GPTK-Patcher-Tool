@@ -91,6 +91,123 @@ struct FrameCapPopover: View {
     }
 }
 
+/// Turns KosmicKrisp on for one game, since under NotProton every game picks its own driver.
+struct KosmicKrispButton: View {
+    @Bindable var engine: PatchEngine
+    var title = "KosmicKrisp…"
+    @State private var shown = false
+
+    var body: some View {
+        Button(title) { shown.toggle() }
+            .popover(isPresented: $shown, arrowEdge: .top) { KosmicKrispPopover(engine: engine) }
+            .help("Choose which games use KosmicKrisp instead of MoltenVK")
+    }
+}
+
+struct KosmicKrispPopover: View {
+    @Bindable var engine: PatchEngine
+    @State private var gameID = ""
+    @State private var on = true
+    @State private var confirmRestart = false
+
+    private var game: Steam.Game? { engine.steamGames.first { $0.id == gameID } }
+    private var current: Bool { engine.usesKosmicKrisp(gameID) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("KosmicKrisp")
+                .font(.headline)
+                .padding(.bottom, 16)
+
+            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 12) {
+                GridRow {
+                    Text("Game:").gridColumnAlignment(.trailing)
+                    Picker("Game", selection: $gameID) {
+                        Text("Choose a game").tag("")
+                        Divider()
+                        ForEach(engine.steamGames) { game in
+                            Text(engine.usesKosmicKrisp(game.id) ? "\(game.name) (KosmicKrisp)" : game.name).tag(game.id)
+                        }
+                    }
+                }
+                GridRow {
+                    Text("Driver:")
+                    HStack(spacing: 8) {
+                        Picker("Driver", selection: $on) {
+                            Text("MoltenVK").tag(false)
+                            Text("KosmicKrisp").tag(true)
+                        }
+                        .fixedSize()
+                        Spacer(minLength: 8)
+                        if engine.launchOptionsBusy { ProgressView().controlSize(.small) }
+                        Button("Apply") {
+                            if Steam.running.isEmpty { apply() } else { confirmRestart = true }
+                        }
+                        .keyboardShortcut(.defaultAction)
+                        .disabled(game == nil || on == current || engine.launchOptionsBusy)
+                    }
+                }
+            }
+            .labelsHidden()
+
+            Text(engine.launchOptionsError ?? engine.launchOptionsMessage
+                 ?? "Goes in the game's Steam launch options. Its Vulkan and DXVK rendering then runs on KosmicKrisp.")
+                .font(.caption)
+                .foregroundStyle(engine.launchOptionsError == nil ? AnyShapeStyle(.secondary) : AnyShapeStyle(.orange))
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 16)
+        }
+        .padding(20)
+        .frame(width: 360)
+        .onAppear(perform: engine.refreshSteam)
+        .onChange(of: gameID) { on = gameID.isEmpty || !current }
+        .steamRestartConfirmation(isPresented: $confirmRestart, button: "Restart Steam and Apply", action: apply)
+    }
+
+    private func apply() {
+        if let game { engine.setKosmicKrisp(on, for: game) }
+    }
+}
+
+/// After a NotProton patch adds KosmicKrisp: games keep MoltenVK until they are given it, all at
+/// once here or one by one in the popover.
+struct KosmicKrispSetupNote: View {
+    @Bindable var engine: PatchEngine
+    @State private var confirmRestart = false
+
+    private var waiting: Int { engine.steamGames.filter { !engine.usesKosmicKrisp($0.id) }.count }
+
+    var body: some View {
+        Group {
+            if engine.steamGames.isEmpty {
+                EmptyView()
+            } else if waiting == 0 {
+                Notice(.success, "Every game uses KosmicKrisp. KosmicKrisp… switches one back to MoltenVK.")
+            } else {
+                Notice(kind: .info, text: "KosmicKrisp is installed. Games keep using MoltenVK until you turn it on for them.",
+                       symbol: "cpu", action: { EmptyView() }) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 8) {
+                            Button("Turn On for All Games") {
+                                if Steam.running.isEmpty { engine.turnOnKosmicKrispForAllGames() } else { confirmRestart = true }
+                            }
+                            .disabled(engine.launchOptionsBusy)
+                            KosmicKrispButton(engine: engine, title: "Choose Games…")
+                            if engine.launchOptionsBusy { ProgressView().controlSize(.small) }
+                        }
+                        if let error = engine.launchOptionsError {
+                            Text(error).font(.caption).foregroundStyle(.orange)
+                        }
+                    }
+                }
+            }
+        }
+        .onAppear(perform: engine.refreshSteam)
+        .steamRestartConfirmation(isPresented: $confirmRestart, button: "Restart Steam and Turn On",
+                                  action: engine.turnOnKosmicKrispForAllGames)
+    }
+}
+
 /// The step a MoltenVK build leaves for its games. For CrossOver, the launch option to copy.
 /// For NotProton, where Steam is the Mac's own, a button that sets the games up.
 struct SetupNote: View {

@@ -1,26 +1,28 @@
 # GPTK Patcher Tool
 
-Swaps the Game Porting Toolkit, DXMT and MoltenVK inside CrossOver for newer builds, and routes
-DLSS to MetalFX.
+Swaps the Game Porting Toolkit, DXMT, DXVK and MoltenVK inside CrossOver for newer builds, adds
+KosmicKrisp, and routes DLSS to MetalFX.
 
 **[Download](https://github.com/macprotips/GPTK-Patcher-Tool/releases/latest)** (signed and
-notarized). DXMT and MoltenVK support is beta.
+notarized). DXMT, DXVK and Vulkan support is beta.
 
 ## You need
 
 - macOS 14 or later, Apple Silicon.
 - CrossOver 25, 26, or Preview 27, launched once and set up.
 - A Game Porting Toolkit disk image from Apple's developer downloads.
-- Optional: a [DXMT release](https://github.com/3Shain/dxmt/releases). A MoltenVK build is
+- Optional: a [DXMT release](https://github.com/3Shain/dxmt/releases), a DXVK release (see
+  [DXVK and KosmicKrisp](#dxvk-and-kosmickrisp)), or a KosmicKrisp build. A MoltenVK build is
   already included.
 
 ## Patching
 
 1. Quit CrossOver and any running bottles. Choose **CrossOver** when the app asks what you are
    patching.
-2. Drop `CrossOver.app` and the toolkit `.dmg` anywhere in the window, or on the Dock icon.
-3. Optional: add a DXMT or MoltenVK build. Anything left on *Unchanged* is not touched.
-4. Pick **Duplicate CrossOver** or **Patch Existing**, then click **Patch CrossOver**.
+2. The CrossOver in Applications is chosen for you. Drop a different `CrossOver.app`, and the
+   toolkit `.dmg`, anywhere in the window or on the Dock icon. A `.zip` is unpacked for you.
+3. Optional: add a DXMT, DXVK or Vulkan build. Anything left on *Unchanged* is not touched.
+4. Pick **Duplicate** or **Patch Existing**, then click **Patch CrossOver**.
 
 A duplicate is saved to `/Applications` under a name that lists what it carries, such as
 `CrossOver (GPTK 4.0b3).app`. Patching in place changes your installed CrossOver, and a CrossOver
@@ -44,6 +46,24 @@ downloaded, and follow its instructions for the game-side fixes.
 
 Doom also needs `+r_renderapi 1` in its Steam launch options. The first launch after a swap can
 sit on a black screen for a few minutes while shaders compile.
+
+## DXVK and KosmicKrisp
+
+DXVK runs games whose bottle is set to DXVK in CrossOver, or that are set to DXVK in NotProton's
+panel. Builds based on DXVK 1.x run on MoltenVK:
+[DXVK-macOS](https://github.com/Gcenx/DXVK-macOS/releases) and
+[DXVK-Sarek](https://github.com/pythonlover02/DXVK-Sarek/releases).
+[DXVK](https://github.com/doitsujin/dxvk/releases) 2.0 and later need KosmicKrisp.
+
+KosmicKrisp is LunarG's Vulkan driver for Apple Silicon and needs macOS 26 or later. CrossOver runs
+as Intel code, so the build has to include x86_64, as
+[MacLauncher's](https://github.com/procrastinine/maclauncher-builds/releases) does. When you add a
+build, the app starts it on your GPU to check that it works and whether it can run DXVK 2.x.
+Upstream KosmicKrisp can't run DXVK 2.x yet; MacLauncher's can.
+
+Choose KosmicKrisp in the Vulkan menu. In a patched CrossOver every game then uses it, and
+choosing a MoltenVK build takes it out again. Under NotProton, MoltenVK stays the default and
+**KosmicKrisp…** turns KosmicKrisp on for one game at a time, in its Steam launch options.
 
 ## NotProton
 
@@ -73,8 +93,9 @@ scripts/run-app.sh      # build and launch
 scripts/test.sh         # regression checks
 ```
 
-`scripts/build-moltenvk.sh standard` builds the included MoltenVK library, and
-`scripts/release.sh` signs and notarizes. The command line interface is
+`scripts/build-moltenvk.sh standard` builds the included MoltenVK library,
+`scripts/build-vulkan-loader.sh` the Vulkan loader KosmicKrisp needs, and `scripts/release.sh`
+signs and notarizes. The command line interface is
 `GPTK Patcher Tool.app/Contents/MacOS/GPTKPatcher --cli --help`.
 
 ## Licensing

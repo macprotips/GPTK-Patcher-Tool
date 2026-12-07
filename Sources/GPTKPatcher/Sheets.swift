@@ -24,7 +24,8 @@ struct WhatChangesPopover: View {
     @ViewBuilder private var notProton: some View {
         bullet("Patches the CrossOver that NotProton copies from, in place, and signs it for local use. Quit CrossOver first.")
         bullet("Swaps in the toolkit's D3DMetal, keeping the original as apple_gptk.stock.")
-        bullet("Swaps in a DXMT or MoltenVK build when you choose one, keeping each original beside it. MoltenVK games get the launch options they need, restarting Steam with your OK if it is open.")
+        bullet("Swaps in a DXMT, DXVK or MoltenVK build when you choose one, keeping each original beside it. MoltenVK games get the launch options they need, restarting Steam with your OK if it is open.")
+        bullet("Adds KosmicKrisp beside MoltenVK when you choose it. Games use it once KosmicKrisp… turns it on for them.")
         bullet("Adds the nvngx.dll DLSS games look for. Turn DLSS on per game in NotProton's panel in Steam.")
         bullet("Copies those files into NotProton's copy of CrossOver, leaving the changes NotProton made there alone.")
         bullet("D3DMetal Frame Rate Cap adds the cap to a game's Steam launch options. Steam restarts to save it.")
@@ -42,7 +43,8 @@ struct WhatChangesPopover: View {
         bullet("Adds the nvngx.dll DLSS games look for, and routes DLSS to MetalFX in every bottle it launches.")
         bullet("Signs the patched app for local use, so macOS will open it.")
         bullet("Swaps in a MoltenVK build when you choose one, keeping the original as libMoltenVK.dylib.stock, and turns on the settings its games need.")
-        bullet("Swaps in a DXMT build when you choose one, keeping the original as dxmt.stock.")
+        bullet("Or adds KosmicKrisp, which every Vulkan and DXVK game in this CrossOver then uses. Choosing MoltenVK again takes it out.")
+        bullet("Swaps in a DXMT or DXVK build when you choose one, keeping the original as dxmt.stock or dxvk.stock.")
         bullet("Keeps every toolkit and build you add, to switch between later.")
     }
 

@@ -9,11 +9,11 @@ struct PatchedAppRow: View {
     @State private var showRepairResult = false
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: RowMetrics.iconGap) {
             Image(nsImage: NSWorkspace.shared.icon(forFile: app.url.path))
                 .resizable()
                 .interpolation(.high)
-                .frame(width: 32, height: 32)
+                .frame(width: RowMetrics.iconSize, height: RowMetrics.iconSize)
             VStack(alignment: .leading, spacing: 2) {
                 Text(app.url.deletingPathExtension().lastPathComponent)
                     .font(.body.weight(.medium))
@@ -25,7 +25,7 @@ struct PatchedAppRow: View {
                         .foregroundStyle(.orange)
                         .fixedSize(horizontal: false, vertical: true)
                 } else {
-                    Text("GPTK \(app.gptkVersion) · \(app.folderDescription)")
+                    Text("\(app.carries) · \(app.folderDescription)")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -44,10 +44,9 @@ struct PatchedAppRow: View {
             .disabled(repairing)
             .popover(isPresented: $showSettings, arrowEdge: .bottom) { PatchedAppSettings(app: app) }
         }
-        .padding(.leading, 12)
-        .padding(.trailing, 8)
-        // The list gives each row 54 points, one of which is the divider.
-        .frame(minHeight: 53)
+        .padding(.horizontal, RowMetrics.padding)
+        // The list gives each row 53 points, one of which is the divider.
+        .frame(minHeight: 52)
         .contextMenu {
             Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([app.url]) }
             Button("Options…") { showSettings = true }

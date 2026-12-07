@@ -16,6 +16,19 @@ redistributed here; you supply your own copy and its licence travels with it.
 **DXMT** is [3Shain/dxmt](https://github.com/3Shain/dxmt), which translates Direct3D 11 to Metal.
 Releases are downloaded by you, not by this tool.
 
+**DXVK** is [doitsujin/dxvk](https://github.com/doitsujin/dxvk), zlib, which translates Direct3D 8
+to 11 to Vulkan. The 1.x builds that run on MoltenVK are [Gcenx/DXVK-macOS](https://github.com/Gcenx/DXVK-macOS)
+and [pythonlover02/DXVK-Sarek](https://github.com/pythonlover02/DXVK-Sarek). Releases are downloaded
+by you. The app marks each DLL as a Wine built-in, as winebuild does, so CrossOver loads it.
+
+**KosmicKrisp** is LunarG's Vulkan driver for Apple Silicon, part of
+[Mesa](https://gitlab.freedesktop.org/mesa/mesa) under MIT. CrossOver needs an Intel build, which
+[procrastinine/maclauncher-builds](https://github.com/procrastinine/maclauncher-builds) publishes
+along with the features DXVK 2.x needs. Builds are downloaded by you. That the driver has to sit
+behind the Vulkan loader, and that CrossOver honours `CX_LIBVULKAN` only for WineD3D, comes from
+MacLauncher's documentation, [zef334/kosmickrisp-dxvk](https://github.com/zef334/kosmickrisp-dxvk)
+and Gcenx's notes on [wine!11538](https://gitlab.winehq.org/wine/wine/-/merge_requests/11538).
+
 **NotProton** is [NotProtonNot/NotProton](https://github.com/NotProtonNot/NotProton), GPL-3.0,
 which runs Windows Steam games in the Mac's Steam client out of a runner it copies from
 CrossOver. This tool patches that CrossOver and the same files in the runner. How it finds the
@@ -62,11 +75,17 @@ naming the upstream commit, the modifications and the SDK it was built against s
 library inside the app bundle, in Contents/Resources/MoltenVK. It is not an official MoltenVK
 build and the Khronos Group does not support it.
 
-Nothing else is redistributed. Apple's toolkit, DXMT releases and the Detroit build stay with
-their own projects and you supply them yourself.
+It also packages the [Khronos Vulkan loader](https://github.com/KhronosGroup/Vulkan-Loader),
+Apache-2.0, built unmodified by `scripts/build-vulkan-loader.sh`, with its licence and a notice in
+Contents/Resources/KosmicKrisp. Beside it are two small programs of this project's own:
+`kosmickrisp/switch.c`, which Wine loads in place of MoltenVK and which hands it KosmicKrisp or
+MoltenVK, and `kosmickrisp/probe.c`, which checks a KosmicKrisp build when it is added.
+
+Nothing else is redistributed. Apple's toolkit, DXMT, DXVK and KosmicKrisp releases and the
+Detroit build stay with their own projects and you supply them yourself.
 
 ## This project
 
-The Swift app, its tests, the build script and the workflow are MIT; see [LICENSE](LICENSE). The
+The Swift app, its tests, the build scripts, the switch and the probe are MIT; see [LICENSE](LICENSE). The
 fixes are other people's. This project applies them to a current MoltenVK and makes the result
 reproducible, licensed and installable without a build toolchain.

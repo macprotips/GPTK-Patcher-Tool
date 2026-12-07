@@ -104,6 +104,29 @@ enum CXConfig {
     }
 }
 
+/// Wine keeps a folder per loader in the temporary folder, named after the loader file's inode,
+/// size and date, holding a link to ntdll.so by the app's full path. Renaming or moving CrossOver
+/// keeps the inode, so Wine reuses the folder, finds the link broken and cannot start anything.
+enum WineTemp {
+    /// Removes those folders whose ntdll.so link no longer leads anywhere; Wine makes a new one
+    /// at the next launch. Returns how many went.
+    @discardableResult
+    static func removeBroken(in directory: URL = FileManager.default.temporaryDirectory) -> Int {
+        let fm = FileManager.default
+        let names = (try? fm.contentsOfDirectory(atPath: directory.path)) ?? []
+        var removed = 0
+        for name in names where name.hasPrefix("winetemp-") {
+            let folder = directory.appendingPathComponent(name)
+            let link = folder.appendingPathComponent("ntdll.so")
+            // Only a link that exists itself and leads nowhere: anything else is left as it is.
+            guard (try? fm.destinationOfSymbolicLink(atPath: link.path)) != nil,
+                  !fm.fileExists(atPath: link.path) else { continue }
+            if (try? fm.removeItem(at: folder)) != nil { removed += 1 }
+        }
+        return removed
+    }
+}
+
 enum BottleEnv {
     static var bottlesDirectory: URL {
         FileManager.default.homeDirectoryForCurrentUser

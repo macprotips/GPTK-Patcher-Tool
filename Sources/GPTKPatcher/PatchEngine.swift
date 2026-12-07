@@ -59,10 +59,18 @@ final class PatchEngine {
     var toolkitStatus: DropStatus = .empty
     var gptkVersion: String? { selectedToolkit?.version }
 
+    /// The Vulkan menu offers both drivers and picks one, so at most one of these is set.
     var moltenVKBuilds: [MoltenVKBuild] = []
     var selectedMoltenVK: MoltenVKBuild?
-    var importingMoltenVK: URL?
-    var moltenVKStatus: DropStatus = .empty
+    var kosmicKrispBuilds: [KosmicKrispBuild] = []
+    var selectedKosmicKrisp: KosmicKrispBuild?
+    var importingVulkan: URL?
+    var vulkanStatus: DropStatus = .empty
+
+    var dxvkBuilds: [DXVKBuild] = []
+    var selectedDXVK: DXVKBuild?
+    var importingDXVK: URL?
+    var dxvkStatus: DropStatus = .empty
 
     var dxmtBuilds: [DXMTBuild] = []
     var selectedDXMT: DXMTBuild?
@@ -89,13 +97,6 @@ final class PatchEngine {
 
     var phase: Phase = .idle
     var logLines: [String] = []
-
-    /// Off by default: a patch that leaves the path alone breaks less. The name is recoverable
-    /// from the Patched list and the receipt either way.
-    private static let renameKey = "renamePatchedApp"
-    var renamePatchedApp: Bool = UserDefaults.standard.bool(forKey: PatchEngine.renameKey) {
-        didSet { UserDefaults.standard.set(renamePatchedApp, forKey: Self.renameKey) }
-    }
 
     private static let folderKey = "outputFolder"
     /// /Applications, alongside the user's other apps, unless it isn't writable for this account.
@@ -137,14 +138,63 @@ final class PatchEngine {
     /// Either component is enough to patch; both is the usual case.
     var hasSomethingToInstall: Bool {
         selectedToolkit != nil || selectedDXMT != nil || selectedMoltenVK != nil
+            || selectedDXVK != nil || selectedKosmicKrisp != nil
     }
-    var isReady: Bool { !needsAppManagement && crossOver != nil && hasSomethingToInstall && importingImage == nil && importingDXMT == nil && importingMoltenVK == nil && !isBusy && compatibilityIssue == nil }
+    var isReady: Bool {
+        !needsAppManagement && crossOver != nil && hasSomethingToInstall && importingImage == nil
+            && importingDXMT == nil && importingDXVK == nil && importingVulkan == nil && !isBusy
+            && compatibilityIssue == nil && dxvkIssue == nil && vulkanIssue == nil && unpacking == nil
+    }
+
+    /// Choosing MoltenVK takes KosmicKrisp out, which a DXVK 2.x already in this CrossOver needs.
+    var vulkanIssue: String? {
+        guard selectedMoltenVK != nil, selectedDXVK == nil, crossOverHasKosmicKrisp, crossOverHasDXVK2 else { return nil }
+        return "This CrossOver has DXVK 2.x or later, which needs KosmicKrisp. Choose a DXVK 1.x build too, or keep KosmicKrisp."
+    }
+
+    /// Under NotProton a DXVK 2.x replaces DXVK for every game, but only games given KosmicKrisp
+    /// can run it.
+    var dxvkPerGameNote: String? {
+        guard forNotProton, let build = selectedDXVK, !build.runsOnMoltenVK, dxvkIssue == nil else { return nil }
+        return "Replaces DXVK for every game, so each game set to DXVK needs KosmicKrisp turned on for it."
+    }
+
+    /// DXVK 2.x and later need Vulkan 1.3, which MoltenVK does not have, and a KosmicKrisp
+    /// build with fillModeNonSolid.
+    var dxvkIssue: String? {
+        guard let build = selectedDXVK, !build.runsOnMoltenVK else { return nil }
+        let kosmicKrisp = selectedKosmicKrisp ?? (selectedMoltenVK == nil ? installedKosmicKrisp : nil)
+        if kosmicKrisp == nil, selectedMoltenVK != nil || !crossOverHasKosmicKrisp {
+            if !KosmicKrispLibrary.isSupported {
+                return "\(build.displayName) needs KosmicKrisp, which needs macOS 26. Choose a DXVK 1.x build."
+            }
+            return kosmicKrispBuilds.isEmpty
+                ? "\(build.displayName) needs KosmicKrisp. Add a KosmicKrisp build in the Vulkan menu, or choose a DXVK 1.x build."
+                : "\(build.displayName) needs KosmicKrisp. Choose it in the Vulkan menu, or choose a DXVK 1.x build."
+        }
+        // The library's record of the build, or what the receipt kept when it has gone from there.
+        let runsDXVK2 = kosmicKrisp?.runsDXVK2 ?? (selectedKosmicKrisp == nil && selectedMoltenVK == nil ? installedKosmicKrispRunsDXVK2 : nil)
+        if runsDXVK2 == false {
+            return "\(kosmicKrisp?.displayName ?? "This KosmicKrisp") can't run \(build.displayName). Use a KosmicKrisp build that adds fillModeNonSolid, such as MacLauncher's, or a DXVK 1.x build."
+        }
+        return nil
+    }
+
+    /// The library's copy of the KosmicKrisp already in the selected CrossOver, if it has one.
+    private var installedKosmicKrisp: KosmicKrispBuild? {
+        guard crossOverHasKosmicKrisp, let name = installedKosmicKrispName else { return nil }
+        return kosmicKrispBuilds.first { $0.name == name }
+    }
+    private var installedKosmicKrispName: String?
+    private var installedKosmicKrispRunsDXVK2: Bool?
+    private(set) var crossOverHasDXVK2 = false
 
     /// The name the copy will get. Never replaces anything: if the name is taken, a counter is added.
     var outputName: String {
         let component = hasSomethingToInstall
             ? PatchJob.components(gptk: gptkVersion, dxmt: selectedDXMT?.version,
                                   moltenVK: selectedMoltenVK.map { $0.version },
+                                  dxvk: selectedDXVK?.displayName, kosmicKrisp: selectedKosmicKrisp?.displayName,
                                   games: PatchJob.games(moltenVKBuild: selectedMoltenVK?.name))
             : "GPTK …"
         let base = "\(crossOver?.name ?? "CrossOver") (\(component))"
@@ -318,6 +368,31 @@ final class PatchEngine {
                                         : "\(game.name) has no D3DMetal cap.")
     }
 
+    /// The launch option the switch reads, as NotProton passes it on.
+    nonisolated static let kosmicKrispOption = "NOTPROTON_ENV_" + KosmicKrispLibrary.switchVariable
+
+    /// NotProton's CrossOver has KosmicKrisp, or is about to.
+    var offersKosmicKrisp: Bool {
+        forNotProton && KosmicKrispLibrary.isSupported && (crossOverHasKosmicKrisp || selectedKosmicKrisp != nil)
+    }
+
+    func usesKosmicKrisp(_ gameID: String) -> Bool {
+        LaunchOptions.value(of: Self.kosmicKrispOption, in: steamLaunchOptions[gameID] ?? "") == "1"
+    }
+
+    func setKosmicKrisp(_ on: Bool, for game: Steam.Game) {
+        editLaunchOptions([(game.id, { LaunchOptions.setting(Self.kosmicKrispOption, to: on ? "1" : nil, in: $0) })],
+                          done: "\(game.name) uses \(on ? "KosmicKrisp" : "MoltenVK").")
+    }
+
+    /// Turns KosmicKrisp on for every installed game that does not have it yet, in one Steam edit.
+    func turnOnKosmicKrispForAllGames() {
+        let games = steamGames.filter { !usesKosmicKrisp($0.id) }
+        guard !games.isEmpty else { return }
+        editLaunchOptions(games.map { game in (game.id, { LaunchOptions.setting(Self.kosmicKrispOption, to: "1", in: $0) }) },
+                          done: "Every game uses KosmicKrisp.")
+    }
+
     /// True when every one of those games already has what `setUpMoltenVK` adds.
     func moltenVKIsSetUp(for build: MoltenVKLibrary.KnownBuild) -> Bool {
         let games = steamGames(for: build)
@@ -388,7 +463,7 @@ final class PatchEngine {
         return accepted
     }
 
-    /// Sends any dropped or chosen file to the right slot, whichever tile it landed on.
+    /// Sends any dropped, opened or chosen file to the component it belongs to.
     @discardableResult
     func route(_ url: URL) -> Bool {
         guard !isRunning, !isCancelling else { return false }
@@ -401,14 +476,100 @@ final class PatchEngine {
         case "dmg":
             guard !isImporting else { return false }
             importToolkit(from: url); return true
-        case _ where DXMTLibrary.looksLikeArchive(url):
-            guard importingDXMT == nil else { return false }
-            importDXMT(from: url); return true
-        case _ where MoltenVKLibrary.looksLikeBuild(url):
-            guard importingMoltenVK == nil else { return false }
-            importMoltenVK(from: url); return true
-        default: return false
+        default:
+            switch Self.kind(of: url) {
+            case .dxmt?:
+                guard importingDXMT == nil else { return false }
+                importDXMT(from: url)
+            case .dxvk?:
+                guard importingDXVK == nil else { return false }
+                importDXVK(from: url)
+            case .moltenVK?:
+                guard importingVulkan == nil else { return false }
+                importMoltenVK(from: url)
+            case .kosmicKrisp?:
+                guard importingVulkan == nil else { return false }
+                guard KosmicKrispLibrary.isSupported else {
+                    vulkanStatus = .failed("KosmicKrisp needs macOS 26 or later.")
+                    return true
+                }
+                importKosmicKrisp(from: url)
+            case nil:
+                guard url.pathExtension.lowercased() == "zip", unpacking == nil else { return false }
+                unpack(url)
+            }
+            return true
         }
+    }
+
+    /// A .zip being unpacked, and why the last one could not be used.
+    var unpacking: URL?
+    var unpackError: String?
+
+    /// A .zip that only wraps the real download, such as a toolkit .dmg or a release archive, as
+    /// GitHub often packs them: unpacked, then each file inside is routed like a drop.
+    /// The unpacked copy stays in the temporary folder for macOS to clear, since an import may
+    /// still be reading it.
+    func unpack(_ url: URL) {
+        unpacking = url
+        unpackError = nil
+        Task.detached(priority: .userInitiated) {
+            let result = Result { () -> [URL] in
+                let folder = FileManager.default.temporaryDirectory.appendingPathComponent("GPTKPatcher-unzip-\(UUID().uuidString)")
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                try Shell.check("/usr/bin/ditto", ["-x", "-k", url.path, folder.path])
+                return Self.usableFiles(in: folder)
+            }
+            await MainActor.run {
+                self.unpacking = nil
+                switch result {
+                case .success(let files) where !files.isEmpty:
+                    for file in files { self.route(file) }
+                case .success:
+                    self.unpackError = "\(url.lastPathComponent) holds nothing this app can use."
+                case .failure:
+                    self.unpackError = "\(url.lastPathComponent) could not be unpacked."
+                }
+            }
+        }
+    }
+
+    /// The toolkit images and component builds in an unpacked folder. A CrossOver inside is
+    /// left out: it has to be opened once from Applications before it can be patched.
+    nonisolated static func usableFiles(in folder: URL) -> [URL] {
+        guard let walker = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: nil,
+                                                          options: [.skipsHiddenFiles, .skipsPackageDescendants]) else { return [] }
+        var found: [URL] = []
+        for case let url as URL in walker {
+            if url.pathComponents.contains("__MACOSX") || url.pathExtension.lowercased() == "app" {
+                walker.skipDescendants()
+                continue
+            }
+            if url.pathExtension.lowercased() == "dmg" || kind(of: url) != nil {
+                found.append(url)
+                // A build folder is used whole, not file by file.
+                walker.skipDescendants()
+            }
+        }
+        return found
+    }
+
+    enum Component { case dxmt, dxvk, moltenVK, kosmicKrisp }
+
+    /// What a dropped file holds. Archives are told apart by their contents, since DXMT, DXVK
+    /// and KosmicKrisp all ship as .tar.gz.
+    nonisolated static func kind(of url: URL) -> Component? {
+        if KosmicKrispLibrary.looksLikeBuild(url) { return .kosmicKrisp }
+        if url.pathExtension.lowercased() == "dylib" { return .moltenVK }
+        let name = url.lastPathComponent.lowercased()
+        guard [".tar.gz", ".tgz", ".tar", ".tar.xz", ".zip"].contains(where: name.hasSuffix),
+              let listing = try? Shell.run("/usr/bin/tar", ["-tf", url.path], timeout: 30), listing.status == 0 else { return nil }
+        let entries = listing.stdout.lowercased()
+        if entries.contains(KosmicKrispLibrary.driverName) { return .kosmicKrisp }
+        if entries.contains("libmoltenvk.dylib") { return .moltenVK }
+        if entries.contains("winemetal.dll") { return .dxmt }
+        if entries.contains("d3d11.dll") { return .dxvk }
+        return nil
     }
 
     func setCrossOver(_ url: URL) {
@@ -428,7 +589,6 @@ final class PatchEngine {
             try bundle.requireFirstLaunchApproval()
             crossOver = bundle
             var lines = [bundle.displayVersion]
-            if let stock = bundle.installedD3DMetalVersion { lines.append("D3DMetal \(stock)") }
             if bundle.hasARM64Wine { lines.append("GPTK applies to Intel bottles only") }
             crossOverStatus = .ok(lines.joined(separator: "\n"))
         } catch {
@@ -437,8 +597,19 @@ final class PatchEngine {
             if case PatchError.firstLaunchRequired = error {
                 crossOverInstructions = error.localizedDescription
                     + (forNotProton ? " This window checks again when you come back to it."
-                                    : " Drag the app in again or click the CrossOver tile to add it.")
+                                    : " Then drop it here again, or click Change….")
             }
+        }
+    }
+
+    /// Starts on the CrossOver in Applications, so the components show what it has before
+    /// anything is chosen. A choice already made is kept.
+    func selectDefaultCrossOver() {
+        guard !forNotProton, crossOverURL == nil, !isBusy else { return }
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        let candidates = ["/Applications/CrossOver.app", home.appendingPathComponent("Applications/CrossOver.app").path]
+        if let path = candidates.first(where: { FileManager.default.fileExists(atPath: $0) }) {
+            setCrossOver(URL(fileURLWithPath: path))
         }
     }
 
@@ -539,13 +710,29 @@ final class PatchEngine {
 
     /// The D3DMetal the selected CrossOver already has, read when it was chosen.
     private(set) var installedD3DMetal: String?
-    /// The DXMT in the selected CrossOver, for the tile's label.
+    /// What the selected CrossOver has now, for each component's row.
     private(set) var installedDXMT: String?
+    private(set) var installedDXVK: String?
+    /// The Vulkan driver its games use now.
+    private(set) var installedVulkan: String?
+    private(set) var crossOverHasKosmicKrisp = false
 
     /// Read when the selection is set, since an in-place patch changes them without changing it.
     private func refreshInstalledVersions() {
         installedD3DMetal = crossOver?.installedD3DMetalVersion
         installedDXMT = crossOver?.installedDXMTVersion
+        let receipt = crossOver.flatMap { PatchReceipt.read($0.sharedSupport.appendingPathComponent(PatchedAppRegistry.receiptName)) }
+        installedDXVK = receipt?.dxvkBuild.flatMap(DXVKLibrary.version(in:)) ?? crossOver?.installedDXVKVersion
+        crossOverHasKosmicKrisp = crossOver?.hasKosmicKrisp == true
+        installedKosmicKrispName = receipt?.kosmicKrispBuild
+        installedKosmicKrispRunsDXVK2 = receipt?.kosmicKrispRunsDXVK2
+        crossOverHasDXVK2 = crossOver?.hasDXVK2 == true
+        if crossOverHasKosmicKrisp {
+            installedVulkan = "KosmicKrisp"
+        } else {
+            installedVulkan = crossOver.flatMap { MoltenVKLibrary.version(of: $0.sharedSupport.appendingPathComponent("lib64/libMoltenVK.dylib")) }
+                .map { "MoltenVK \($0)" }
+        }
     }
 
     /// Installing a toolkit older than the one already in the app. Legitimate, but never silent.
@@ -555,9 +742,10 @@ final class PatchEngine {
         return "This CrossOver already has D3DMetal \(installed). The toolkit you chose is \(chosen), which is older, and patching replaces the newer one."
     }
 
-    /// This app has patched the selected CrossOver before, so patching it again in place is
-    /// how it is updated.
-    var crossOverIsAlreadyPatched: Bool { crossOverSelection?.hasPatchBackup == true }
+    /// This app has changed the selected CrossOver in any way, which its receipt records.
+    var crossOverIsPatched: Bool {
+        crossOverSelection.map { FileManager.default.fileExists(atPath: $0.sharedSupport.appendingPathComponent(PatchedAppRegistry.receiptName).path) } == true
+    }
 
     // MARK: DXMT library
 
@@ -631,37 +819,38 @@ final class PatchEngine {
         } else if selectedMoltenVK != nil {
             selectedMoltenVK = moltenVKBuilds.first
         }
-        if moltenVKBuilds.isEmpty { moltenVKStatus = .empty }
+        if moltenVKBuilds.isEmpty { vulkanStatus = .empty }
     }
 
     func selectMoltenVK(_ build: MoltenVKBuild) {
         selectedMoltenVK = build
-        moltenVKStatus = .ok(build.name)
+        selectedKosmicKrisp = nil
+        vulkanStatus = .ok(build.name)
     }
 
     func importMoltenVK(from url: URL) {
         guard !isBusy else { return }
         let importing = CancellationToken()
         importToken = importing
-        importingMoltenVK = url
-        moltenVKStatus = .checking("Adding to the library…")
+        importingVulkan = url
+        vulkanStatus = .checking("Adding to the library…")
         if case .cancelled = phase { phase = .idle }
         Task.detached(priority: .userInitiated) {
             let result: Result<MoltenVKBuild, Error> = Result { try MoltenVKLibrary.importBuild(url, token: importing) { _ in } }
             await MainActor.run {
-                guard self.importingMoltenVK == url else { return }
+                guard self.importingVulkan == url else { return }
                 self.importToken = nil
                 self.isCancelling = false
-                self.importingMoltenVK = nil
+                self.importingVulkan = nil
                 switch result {
                 case .success(let build):
                     self.moltenVKBuilds = MoltenVKLibrary.all()
                     self.selectedMoltenVK = self.moltenVKBuilds.first { $0.name == build.name } ?? build
-                    self.moltenVKStatus = .ok(build.name)
+                    self.vulkanStatus = .ok(build.name)
                 case .failure(is CancellationError):
-                    self.moltenVKStatus = self.selectedMoltenVK.map { .ok($0.name) } ?? .empty
+                    self.vulkanStatus = self.selectedMoltenVK.map { .ok($0.name) } ?? .empty
                 case .failure(let error):
-                    self.moltenVKStatus = .failed(Self.reason(for: error))
+                    self.vulkanStatus = .failed(Self.reason(for: error))
                 }
             }
         }
@@ -673,14 +862,123 @@ final class PatchEngine {
         try? MoltenVKLibrary.remove(build)
         moltenVKBuilds = MoltenVKLibrary.all()
         if selectedMoltenVK?.name == build.name { selectedMoltenVK = nil }
-        moltenVKStatus = selectedMoltenVK.map { .ok($0.name) } ?? .empty
+        vulkanStatus = selectedMoltenVK.map { .ok($0.name) } ?? .empty
     }
 
     /// Leaves the build in the library but takes it out of this patch.
-    func clearMoltenVK() {
-        guard importingMoltenVK == nil else { return }
+    func clearVulkan() {
+        guard importingVulkan == nil else { return }
         selectedMoltenVK = nil
-        moltenVKStatus = .empty
+        selectedKosmicKrisp = nil
+        vulkanStatus = .empty
+    }
+
+    // MARK: KosmicKrisp library
+
+    func refreshKosmicKrisp() {
+        kosmicKrispBuilds = KosmicKrispLibrary.isSupported ? KosmicKrispLibrary.list() : []
+        if let selected = selectedKosmicKrisp {
+            selectedKosmicKrisp = kosmicKrispBuilds.first { $0.name == selected.name }
+        }
+    }
+
+    func selectKosmicKrisp(_ build: KosmicKrispBuild) {
+        selectedKosmicKrisp = build
+        selectedMoltenVK = nil
+        vulkanStatus = .ok(build.name)
+    }
+
+    func importKosmicKrisp(from url: URL) {
+        guard importingVulkan == nil, !isBusy else { return }
+        let importing = CancellationToken()
+        importToken = importing
+        importingVulkan = url
+        vulkanStatus = .checking("Adding to the library…")
+        Task.detached(priority: .userInitiated) {
+            let result: Result<KosmicKrispBuild, Error> = Result { try KosmicKrispLibrary.importBuild(url, token: importing) { _ in } }
+            await MainActor.run {
+                guard self.importingVulkan == url else { return }
+                self.importToken = nil
+                self.isCancelling = false
+                self.importingVulkan = nil
+                switch result {
+                case .success(let build):
+                    self.refreshKosmicKrisp()
+                    self.selectKosmicKrisp(self.kosmicKrispBuilds.first { $0.name == build.name } ?? build)
+                case .failure(is CancellationError):
+                    self.vulkanStatus = self.vulkanSelectionStatus
+                case .failure(let error):
+                    self.vulkanStatus = .failed(Self.reason(for: error))
+                }
+            }
+        }
+    }
+
+    func removeKosmicKrisp(_ build: KosmicKrispBuild) {
+        guard !isBusy else { return }
+        try? KosmicKrispLibrary.remove(build)
+        if selectedKosmicKrisp?.name == build.name { selectedKosmicKrisp = nil }
+        refreshKosmicKrisp()
+        vulkanStatus = vulkanSelectionStatus
+    }
+
+    private var vulkanSelectionStatus: DropStatus {
+        if let build = selectedMoltenVK { return .ok(build.name) }
+        if let build = selectedKosmicKrisp { return .ok(build.name) }
+        return .empty
+    }
+
+    // MARK: DXVK library
+
+    func refreshDXVK() {
+        dxvkBuilds = DXVKLibrary.list()
+        if let selected = selectedDXVK { selectedDXVK = dxvkBuilds.first { $0.name == selected.name } }
+        if dxvkBuilds.isEmpty { dxvkStatus = .empty }
+    }
+
+    func selectDXVK(_ build: DXVKBuild) {
+        selectedDXVK = build
+        dxvkStatus = .ok(build.name)
+    }
+
+    func importDXVK(from url: URL) {
+        guard importingDXVK == nil, !isBusy else { return }
+        let importing = CancellationToken()
+        importToken = importing
+        importingDXVK = url
+        dxvkStatus = .checking("Adding to the library…")
+        Task.detached(priority: .userInitiated) {
+            let result: Result<DXVKBuild, Error> = Result { try DXVKLibrary.importArchive(url, token: importing) { _ in } }
+            await MainActor.run {
+                guard self.importingDXVK == url else { return }
+                self.importToken = nil
+                self.isCancelling = false
+                self.importingDXVK = nil
+                switch result {
+                case .success(let build):
+                    self.refreshDXVK()
+                    self.selectDXVK(self.dxvkBuilds.first { $0.name == build.name } ?? build)
+                case .failure(is CancellationError):
+                    self.dxvkStatus = self.selectedDXVK.map { .ok($0.name) } ?? .empty
+                case .failure(let error):
+                    self.dxvkStatus = .failed(Self.reason(for: error))
+                }
+            }
+        }
+    }
+
+    func removeDXVK(_ build: DXVKBuild) {
+        guard !isBusy else { return }
+        try? DXVKLibrary.remove(build)
+        if selectedDXVK?.name == build.name { selectedDXVK = nil }
+        refreshDXVK()
+        dxvkStatus = selectedDXVK.map { .ok($0.name) } ?? .empty
+    }
+
+    func clearDXVK() {
+        guard importingDXVK == nil else { return }
+        selectedDXVK = nil
+        dxvkStatus = .empty
     }
 
     // MARK: Patching
@@ -735,7 +1033,8 @@ final class PatchEngine {
         }
         let request = PatchRequest(
             crossOver: crossOver, toolkit: selectedToolkit, dxmt: selectedDXMT, moltenVK: selectedMoltenVK,
-            mode: mode, renameInPlace: forNotProton ? false : renamePatchedApp,
+            dxvk: selectedDXVK, kosmicKrisp: selectedKosmicKrisp, kosmicKrispEverywhere: !forNotProton,
+            mode: mode,
             moveToApplications: !forNotProton,
             destination: mode == .inPlace ? crossOver.url : outputURL,
             applicationsFolder: applicationsFolder,

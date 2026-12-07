@@ -5,6 +5,8 @@ struct PatchedApp: Identifiable, Hashable, Sendable {
     let url: URL
     let name: String
     let gptkVersion: String
+    /// Everything the patch put in, as in the app's name: "GPTK 4.0b3, DXVK 3.1.1".
+    var carries = ""
     let patchedAt: Date?
     /// The toolkit the receipt records is no longer the one in the app. CrossOver updating itself
     /// replaces the whole bundle, which takes the patch and its backups with it, and the receipt
@@ -90,6 +92,8 @@ enum PatchedAppRegistry {
             let parts = [known?.title ?? build, known?.games, version.map { "MoltenVK \($0)" }].compactMap { $0 }
             found.append(("MoltenVK", parts.joined(separator: " · ")))
         }
+        if let build = json["dxvkBuild"] as? String { found.append(("DXVK", DXVKLibrary.displayName(for: build))) }
+        if let build = json["kosmicKrispBuild"] as? String { found.append(("KosmicKrisp", KosmicKrispLibrary.displayName(for: build))) }
         return found
     }
 
@@ -105,7 +109,8 @@ enum PatchedAppRegistry {
         let date = (json["date"] as? String).flatMap { ISO8601DateFormatter().date(from: $0) }
         // Only decidable when the receipt names a toolkit and the app still has a D3DMetal to read.
         let replaced = recorded != nil && installed != nil && recorded != installed
-        return PatchedApp(url: url, name: bundle.name, gptkVersion: version, patchedAt: date,
+        let carries = PatchReceipt.read(receipt).map(PatchJob.nameComponent(for:)) ?? "GPTK \(version)"
+        return PatchedApp(url: url, name: bundle.name, gptkVersion: version, carries: carries, patchedAt: date,
                           patchReplaced: replaced)
     }
 }

@@ -172,4 +172,29 @@ struct CrossOverBundle: Sendable {
               let range = Range(match.range(at: 1), in: text) else { return nil }
         return String(text[range])
     }
+
+    /// The DXVK in `lib/dxvk`: CrossOver's own is tagged `cxaddon-1.10.3-…`, releases `v2.7.1`.
+    var installedDXVKVersion: String? {
+        let dll = sharedSupport.appendingPathComponent("lib/dxvk/x86_64-windows/d3d11.dll")
+        guard let data = try? Data(contentsOf: dll, options: .mappedIfSafe) else { return nil }
+        let text = String(decoding: data, as: Unicode.ASCII.self)
+        let tag = try? NSRegularExpression(pattern: #"\x00(?:cxaddon-|v)(\d+\.\d+(?:\.\d+)?)[-0-9A-Za-z.]*\x00"#)
+        guard let match = tag?.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+              let range = Range(match.range(at: 1), in: text) else { return nil }
+        return String(text[range])
+    }
+
+    /// `lib/dxvk` holds DXVK 2.x or later, which only runs on KosmicKrisp.
+    var hasDXVK2: Bool {
+        let dll = sharedSupport.appendingPathComponent("lib/dxvk/x86_64-windows/d3d11.dll")
+        return FileManager.default.fileExists(atPath: dll.path) && !DXVKLibrary.isVersion1(dll)
+    }
+
+    /// Where Wine looks for its Vulkan driver before lib64: the switch goes here.
+    var kosmicKrispSwitch: URL { sharedSupport.appendingPathComponent("lib/wine/x86_64-unix/libMoltenVK.dylib") }
+    var kosmicKrispFolder: URL { sharedSupport.appendingPathComponent("lib64/kosmickrisp") }
+    var hasKosmicKrisp: Bool {
+        FileManager.default.fileExists(atPath: kosmicKrispSwitch.path)
+            && FileManager.default.fileExists(atPath: kosmicKrispFolder.appendingPathComponent(KosmicKrispLibrary.icdName).path)
+    }
 }

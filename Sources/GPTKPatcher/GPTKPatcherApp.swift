@@ -69,13 +69,16 @@ enum HeadlessRunner {
 
     private static let usage = """
         usage: GPTKPatcher --cli <CrossOver.app> <toolkit.dmg | version | none> [destination.app]
-                   [--in-place] [--keep-name] [--replace] [--dxmt ARCHIVE|VERSION]
-                   [--moltenvk FILE|NAME]
+                   [--in-place] [--notproton] [--replace] [--dxmt ARCHIVE|VERSION]
+                   [--moltenvk FILE|NAME] [--dxvk ARCHIVE|NAME] [--kosmickrisp FILE|NAME]
                    [--fps N] [--hud] [--no-copy-env] [--bottle NAME]...
                GPTKPatcher --cli --repair <patched.app>
                GPTKPatcher --cli --quit-bottle <name> | --bottle-status <name>
 
-        Pass none as the toolkit to leave it alone and update only DXMT or MoltenVK.
+        Pass none as the toolkit to leave it alone and update only DXMT, DXVK or the Vulkan driver.
+        --kosmickrisp makes every game in the patched CrossOver use KosmicKrisp; --moltenvk
+        takes it out again. --notproton patches the CrossOver NotProton uses in place, as the
+        window does: games turn KosmicKrisp on one by one, and NotProton's copy is updated.
 
         """
 
@@ -112,20 +115,22 @@ enum HeadlessRunner {
         }
         var replace = false
         var inPlace = false
-        var keepName = false
+        var notProton = false
         var hud = false
         var fps: Int? = nil
         var storeInCopy = true
         var bottleNames: [String] = []
         var dxmtArg: String?
         var mvkArg: String?
+        var dxvkArg: String?
+        var kkArg: String?
         var positional: [String] = []
         var i = 0
         while i < args.count {
             switch args[i] {
             case "--replace": replace = true
             case "--in-place": inPlace = true
-            case "--keep-name": keepName = true
+            case "--notproton": notProton = true; inPlace = true
             case "--hud": hud = true
             case "--no-copy-env": storeInCopy = false
             case "--fps":
@@ -140,6 +145,14 @@ enum HeadlessRunner {
                 i += 1
                 guard i < args.count else { fail("--moltenvk needs a .dylib, an archive, or an imported build name", status: 64) }
                 mvkArg = args[i]
+            case "--dxvk":
+                i += 1
+                guard i < args.count else { fail("--dxvk needs a release archive or an imported build name", status: 64) }
+                dxvkArg = args[i]
+            case "--kosmickrisp":
+                i += 1
+                guard i < args.count else { fail("--kosmickrisp needs a build, its archive, or an imported build name", status: 64) }
+                kkArg = args[i]
             case "--bottle":
                 i += 1
                 guard i < args.count else { fail("--bottle needs a bottle name", status: 64) }
@@ -154,12 +167,16 @@ enum HeadlessRunner {
             exit(64)
         }
         if !inPlace, !positional[2].lowercased().hasSuffix(".app") { fail("the destination must end in .app", status: 64) }
+        if mvkArg != nil, kkArg != nil { fail("pass --moltenvk or --kosmickrisp, not both", status: 64) }
         do {
             let token = CancellationToken()
             let signals = SignalCancellation(token: token)
             defer { signals.stop() }
             let crossOver = try CrossOverBundle(url: URL(fileURLWithPath: positional[0]))
             try crossOver.requireFirstLaunchApproval()
+            if notProton, !NotProton.linkedApps().contains(where: { $0.path == crossOver.url.resolvingSymlinksInPath().path }) {
+                throw PatchError.io("NotProton has not been set up with \(crossOver.url.lastPathComponent).")
+            }
             if !inPlace { try PatchJob.validateDestination(URL(fileURLWithPath: positional[2]), source: crossOver.url) }
             if inPlace {
                 let name = crossOver.url.lastPathComponent
@@ -173,7 +190,9 @@ enum HeadlessRunner {
             let toolkitArg = positional[1]
             var toolkit: Toolkit?
             if toolkitArg.lowercased() == "none" {
-                guard dxmtArg != nil || mvkArg != nil else { fail("with a toolkit of 'none' you must pass --dxmt or --moltenvk", status: 64) }
+                guard dxmtArg != nil || mvkArg != nil || dxvkArg != nil || kkArg != nil else {
+                    fail("with a toolkit of 'none' you must pass --dxmt, --dxvk, --moltenvk or --kosmickrisp", status: 64)
+                }
             } else if toolkitArg.lowercased().hasSuffix(".dmg") {
                 toolkit = try ToolkitLibrary.importImage(URL(fileURLWithPath: toolkitArg), token: token) { print($0) }
             } else if let stored = ToolkitLibrary.list().first(where: { $0.version == toolkitArg || $0.displayName == toolkitArg }) {
@@ -214,9 +233,39 @@ enum HeadlessRunner {
                     throw PatchError.io("No MoltenVK build named \(mvkArg) in the library\(known.isEmpty ? "" : " (have: \(known))").")
                 }
             }
+            var dxvk: DXVKBuild?
+            if let dxvkArg {
+                if FileManager.default.fileExists(atPath: dxvkArg) {
+                    guard PatchEngine.kind(of: URL(fileURLWithPath: dxvkArg)) == .dxvk else {
+                        throw PatchError.io("\(dxvkArg) isn't a DXVK release archive.")
+                    }
+                    dxvk = try DXVKLibrary.importArchive(URL(fileURLWithPath: dxvkArg), token: token) { print($0) }
+                } else if let stored = DXVKLibrary.list().first(where: { $0.name == dxvkArg || $0.displayName == dxvkArg }) {
+                    dxvk = stored
+                } else {
+                    let known = DXVKLibrary.list().map(\.name).joined(separator: ", ")
+                    throw PatchError.io("No DXVK build named \(dxvkArg) in the library\(known.isEmpty ? "" : " (have: \(known))").")
+                }
+            }
+            var kosmicKrisp: KosmicKrispBuild?
+            if let kkArg {
+                guard KosmicKrispLibrary.isSupported else { throw PatchError.io("KosmicKrisp needs macOS 26 or later.") }
+                if FileManager.default.fileExists(atPath: kkArg) {
+                    guard PatchEngine.kind(of: URL(fileURLWithPath: kkArg)) == .kosmicKrisp else {
+                        throw PatchError.io("\(kkArg) isn't a KosmicKrisp build.")
+                    }
+                    kosmicKrisp = try KosmicKrispLibrary.importBuild(URL(fileURLWithPath: kkArg), token: token) { print($0) }
+                } else if let stored = KosmicKrispLibrary.list().first(where: { $0.name == kkArg }) {
+                    kosmicKrisp = stored
+                } else {
+                    let known = KosmicKrispLibrary.list().map(\.name).joined(separator: ", ")
+                    throw PatchError.io("No KosmicKrisp build named \(kkArg) in the library\(known.isEmpty ? "" : " (have: \(known))").")
+                }
+            }
             let request = PatchRequest(
                 crossOver: crossOver, toolkit: toolkit, dxmt: dxmt, moltenVK: moltenVK,
-                mode: inPlace ? .inPlace : .copy, renameInPlace: !keepName,
+                dxvk: dxvk, kosmicKrisp: kosmicKrisp, kosmicKrispEverywhere: !notProton,
+                mode: inPlace ? .inPlace : .copy, moveToApplications: !notProton,
                 destination: URL(fileURLWithPath: inPlace ? positional[0] : positional[2]),
                 applicationsFolder: applications,
                 replaceExisting: replace,
@@ -224,6 +273,11 @@ enum HeadlessRunner {
                 bottles: bottles)
             let result = try PatchJob(request: request, log: { print($0) }, token: token).run()
             PatchedAppRegistry.remember(result)
+            if notProton {
+                let lock = try OperationLock()
+                defer { lock.unlock() }
+                if try NotProton.update(from: result) { print("Updated NotProton's copy.") }
+            }
             print(result.path)
             exit(0)
         } catch {

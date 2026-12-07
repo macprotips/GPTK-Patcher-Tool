@@ -12,7 +12,7 @@ struct ContentView: View {
     @AppStorage("acknowledgedSupportNotice2") private var acknowledgedSupportNotice = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private let width: CGFloat = 920
+    private let width: CGFloat = 720
     private let margin: CGFloat = 36
 
     var body: some View {
@@ -21,8 +21,7 @@ struct ContentView: View {
                 ChoiceView(engine: engine)
             } else {
                 header
-                    .padding(.bottom, 36)
-                if isChoosing { options }
+                    .padding(.bottom, 24)
                 Group {
                     switch engine.phase {
                     case .idle, .cancelled: form
@@ -38,13 +37,12 @@ struct ContentView: View {
         .padding(.horizontal, margin)
         // The title bar's strip is already above this, so the header starts just under the
         // window buttons. The launch question is centred in the window and keeps its own.
-        .padding(.top, engine.destination == nil ? 34 : 26)
+        .padding(.top, engine.destination == nil ? 34 : 8)
         // A screen with a footer ends on its buttons, which sit closer to the edge.
         .padding(.bottom, engine.destination == nil ? 32 : 24)
         .frame(width: width)
         .fixedSize(horizontal: false, vertical: true)
-        // Anywhere in the window works, not only the tile a file belongs to. A tile under the
-        // pointer takes the drop first, so dropping on one still reads as landing there.
+        // A file dropped anywhere in the window goes where it belongs, judged by what is in it.
         .dropDestination(for: URL.self) { urls, _ in
             var accepted = false
             for url in urls where engine.route(url) { accepted = true }
@@ -73,6 +71,7 @@ struct ContentView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             if loadsData { engine.windowBecameActive() }
         }
+        .onChange(of: engine.destination) { if loadsData { engine.selectDefaultCrossOver() } }
         .sheet(isPresented: $showLog) { LogSheet(lines: engine.logLines) }
         .sheet(isPresented: $showSupportNotice) { SupportNoticeSheet { acknowledgedSupportNotice = true } }
         .onAppear {
@@ -80,9 +79,12 @@ struct ContentView: View {
             NSApp.activate(ignoringOtherApps: true)
             engine.refreshToolkits()
             engine.refreshDXMT()
+            engine.refreshDXVK()
             engine.refreshMoltenVK()
+            engine.refreshKosmicKrisp()
             engine.refreshNotProton()
             engine.selectNotProtonsCrossOver()
+            engine.selectDefaultCrossOver()
             engine.refreshPatchedApps()
             DebugHooks.apply(to: engine)
         }
@@ -98,23 +100,22 @@ struct ContentView: View {
     // MARK: Header
 
     private var header: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
+        // The sections below say what is being patched, so the title stands alone.
+        HStack(alignment: .center, spacing: 8) {
             if let back = backAction {
                 BackButton(action: back)
                     .disabled(engine.isBusy)
             }
-            VStack(alignment: .leading, spacing: 8) {
-                Text("GPTK Patcher Tool")
-                    .font(.title2.weight(.semibold))
-                // The subtitle tells you what the screen in front of you will do. Once a patch is
-                // running or finished it is describing something you are no longer choosing.
-                if isChoosing {
-                    Text(subtitle)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                }
-            }
+            Text("GPTK Patcher Tool")
+                .font(.title2.weight(.semibold))
             Spacer(minLength: 16)
+            // What is being patched, and the way back to choosing it.
+            if isChoosing {
+                Button(engine.forNotProton ? "NotProton" : "CrossOver") { engine.destination = nil }
+                    .buttonStyle(.link)
+                    .disabled(engine.isBusy)
+                    .help("Choose between CrossOver and NotProton")
+            }
         }
         .accessibilityElement(children: .contain)
     }
@@ -129,16 +130,6 @@ struct ContentView: View {
         }
     }
 
-    private var subtitle: String {
-        if engine.forNotProton {
-            return engine.crossOver != nil
-                ? "NotProton's CrossOver is already selected. Choose what to update."
-                : "Update the Game Porting Toolkit, DXMT and MoltenVK in the CrossOver NotProton uses."
-        }
-        return engine.mode == .copy
-            ? "Update the Game Porting Toolkit, DXMT and MoltenVK in a copy of CrossOver."
-            : "Update the Game Porting Toolkit, DXMT and MoltenVK in your CrossOver."
-    }
 
     /// The form is on screen: idle, or back from a cancelled patch.
     private var isChoosing: Bool {
@@ -148,66 +139,34 @@ struct ContentView: View {
         }
     }
 
-    private var modePicker: some View {
-        Picker("Mode", selection: $engine.mode) {
-            Text("Duplicate CrossOver").tag(PatchMode.copy)
-            Text("Patch Existing").tag(PatchMode.inPlace)
-        }
-        .pickerStyle(.segmented)
-        .controlSize(.regular)
-        .labelsHidden()
-        .frame(width: 280)
-        .disabled(engine.isBusy)
-        // No .help here: a segmented picker shows one tooltip for the whole control, which would
-        // describe the wrong segment half the time. The subtitle above states the current mode.
-    }
-
-    /// Above the tiles on the CrossOver screen: duplicate or in place, with what in place costs
-    /// and whether to rename right beside it. NotProton is always in place, so it has none.
-    @ViewBuilder private var options: some View {
-        if !engine.forNotProton {
-            VStack(alignment: .leading, spacing: 16) {
-                HStack(spacing: 24) {
-                    modePicker
-                    if engine.mode == .inPlace {
-                        Toggle("Rename to show what it carries", isOn: $engine.renamePatchedApp)
-                            .toggleStyle(.checkbox)
-                            .font(.callout)
-                            .disabled(engine.isBusy)
-                            .help("Renames the app after what it carries, for example CrossOver (GPTK 4.0b3). Leave it off to keep the current name, which Dock icons and shortcuts point to.")
-                    }
-                }
-                if engine.mode == .inPlace {
-                    Label {
-                        Text(engine.crossOverIsAlreadyPatched
-                             ? "Already patched by this app. Patching again updates it."
-                             : "A CrossOver update removes the patch.")
-                    } icon: {
-                        Image(systemName: engine.crossOverIsAlreadyPatched ? "info.circle" : "exclamationmark.triangle")
-                    }
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            .padding(.bottom, 40)
-        }
-    }
-
-    /// Problems that stand in the way of a patch, under the tiles in one stack, most pressing
-    /// first. Explanations sit beside the control they explain instead.
     private var importingWhat: String {
-        engine.importingDXMT != nil ? "DXMT" : engine.importingMoltenVK != nil ? "MoltenVK" : "the toolkit"
+        engine.importingDXMT != nil ? "DXMT" : engine.importingDXVK != nil ? "DXVK"
+            : engine.importingVulkan != nil ? "the Vulkan build" : "the toolkit"
     }
 
     private var hasNotices: Bool {
         return engine.needsAppManagement || (engine.forNotProton && (engine.notProtonIsBehind || engine.notProtonUpdating))
-            || engine.crossOverInstructions != nil || engine.isImporting || engine.downgradeNotice != nil
-            || engine.compatibilityIssue != nil
+            || engine.crossOverInstructions != nil || engine.isImporting || engine.phase == .cancelled
+            || engine.unpacking != nil || engine.unpackError != nil
     }
+
+    /// What affects the whole patch, under the components, most pressing first. Anything about
+    /// one component is shown on its row instead.
 
     @ViewBuilder private var notices: some View {
         let stack = VStack(spacing: 8) {
+            if let zip = engine.unpacking {
+                Notice(.info, "Unpacking \(zip.lastPathComponent)…", symbol: "doc.zipper")
+            } else if let error = engine.unpackError {
+                Notice(.warning, error) {
+                    Button("Dismiss") { engine.unpackError = nil }
+                }
+            }
+            if engine.phase == .cancelled {
+                Notice(.info, "Patch cancelled. Nothing was changed.", symbol: "xmark.circle.fill") {
+                    Button("Details…") { showLog = true }
+                }
+            }
             if engine.needsAppManagement {
                 Notice(.warning, "Turn on GPTK Patcher Tool under App Management before patching, so it can change \(engine.crossOverURL?.deletingPathExtension().lastPathComponent ?? "CrossOver").",
                        symbol: "lock.fill") {
@@ -228,10 +187,6 @@ struct ContentView: View {
                 Notice(.info, engine.isCancelling ? "Cancelling import…" : "Adding \(importingWhat) to the library…", symbol: "arrow.down.circle.fill") {
                     Button("Cancel Import", action: engine.cancel).disabled(engine.isCancelling)
                 }
-            } else if let notice = engine.downgradeNotice {
-                Notice(.warning, notice, symbol: "arrow.down.circle.fill")
-            } else if let issue = engine.compatibilityIssue {
-                Notice(.warning, issue)
             }
         }
         if hasNotices { stack.padding(.top, 20) }
@@ -241,35 +196,18 @@ struct ContentView: View {
 
     private var form: some View {
         VStack(alignment: .leading, spacing: 0) {
-            // Equal widths: each tile takes the same room whatever it happens to be showing.
-            HStack(alignment: .top, spacing: 16) {
-                Group {
-                    if engine.forNotProton {
-                        NotProtonCrossOverTile(engine: engine)
-                    } else {
-                        FileTile(label: "CrossOver", prompt: "Drop CrossOver.app here",
-                                 contentType: .applicationBundle, fileExtension: "app",
-                                 url: engine.crossOverURL, status: engine.crossOverStatus,
-                                 onPick: { engine.route($0) }, onClear: engine.clearCrossOver)
-                    }
-                }
-                .frame(maxWidth: .infinity)
-                ToolkitTile(engine: engine)
-                    .frame(maxWidth: .infinity)
-                DXMTTile(engine: engine)
-                    .frame(maxWidth: .infinity)
-                MoltenVKTile(engine: engine)
-                    .frame(maxWidth: .infinity)
+            CrossOverSection(engine: engine, destination: destinationText, chooseFolder: chooseFolder)
+
+            VStack(alignment: .leading, spacing: 8) {
+                SectionLabel("Components")
+                ComponentList(engine: engine)
             }
+            .padding(.top, 24)
 
             notices
 
-            if engine.mode == .copy {
-                destinationRow.padding(.top, 32)
-            }
-
             if !engine.forNotProton, !engine.patchedApps.isEmpty {
-                patchedList.padding(.top, 32)
+                patchedList.padding(.top, 24)
             }
 
             actionBar
@@ -282,12 +220,12 @@ struct ContentView: View {
     }
 
     private var patchedList: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 8) {
             SectionLabel("Already Patched Versions")
             ScrollView {
                 VStack(spacing: 0) {
                     ForEach(Array(engine.patchedApps.enumerated()), id: \.element.id) { index, app in
-                        if index > 0 { Divider().padding(.leading, 14) }
+                        if index > 0 { Divider().padding(.leading, RowMetrics.textInset) }
                         PatchedAppRow(app: app, onForget: {
                             PatchedAppRegistry.forget(app.url)
                             engine.refreshPatchedApps()
@@ -295,33 +233,8 @@ struct ContentView: View {
                     }
                 }
             }
-            .frame(height: CGFloat(min(engine.patchedApps.count, 3)) * 54)
-            .modifier(InputTileChrome(targeted: false, isEmpty: false, isError: false, cornerRadius: 10))
-        }
-    }
-
-    /// Where the copy goes: the folder alone until the inputs are chosen, then the full path
-    /// with the name it will get.
-    private var destinationRow: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            SectionLabel("Save patched copy to")
-            HStack(spacing: 10) {
-                Image(systemName: "folder")
-                    .foregroundStyle(.secondary)
-                Text(destinationText)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .help(destinationText)
-                Spacer(minLength: 8)
-                Button("Change…", action: chooseFolder)
-                    .controlSize(.small)
-            }
-            .padding(.leading, 12)
-            .padding(.trailing, 8)
-            .frame(height: 38)
-            .modifier(InputTileChrome(targeted: false, isEmpty: false, isError: false, cornerRadius: 10))
-            .accessibilityElement(children: .combine)
-            .accessibilityLabel("Save patched copy to \(destinationText)")
+            .frame(height: CGFloat(min(engine.patchedApps.count, 3)) * 53)
+            .modifier(BoxChrome())
         }
     }
 
@@ -333,13 +246,8 @@ struct ContentView: View {
     private var actionBar: some View {
         Footer(margin: margin) {
             whatChangesLink
-            if case .cancelled = engine.phase {
-                Text("Patch cancelled.")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-            }
             Spacer()
-            if !engine.logLines.isEmpty { Button("Details…") { showLog = true } }
+            if engine.offersKosmicKrisp { KosmicKrispButton(engine: engine) }
             if engine.forNotProton { FrameCapButton(engine: engine) }
             Button(engine.forNotProton ? "Patch NotProton" : "Patch CrossOver", action: engine.patch)
                 .keyboardShortcut(.defaultAction)
@@ -460,15 +368,19 @@ struct ContentView: View {
                     .accessibilityElement(children: .combine)
                 }
             }
-            .modifier(InputTileChrome(targeted: false, isEmpty: false, isError: false, cornerRadius: 10))
+            .modifier(BoxChrome())
 
             if let build = engine.selectedMoltenVK?.catalogue {
                 SetupNote(engine: engine, build: build).padding(.top, 20)
+            }
+            if engine.forNotProton, engine.selectedKosmicKrisp != nil {
+                KosmicKrispSetupNote(engine: engine).padding(.top, 20)
             }
 
             Footer(margin: margin) {
                 Button("Details…") { showLog = true }
                 Spacer()
+                if engine.offersKosmicKrisp { KosmicKrispButton(engine: engine) }
                 if engine.forNotProton { FrameCapButton(engine: engine) }
                 if engine.notProtonUpdating {
                     ProgressView().controlSize(.small)

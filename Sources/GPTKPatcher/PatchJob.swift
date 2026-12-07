@@ -11,12 +11,18 @@ struct PatchRequest: Sendable {
     var toolkit: Toolkit?
     /// Optional: also replace the CrossOver's bundled DXMT with this build.
     var dxmt: DXMTBuild?
-    /// Optional: also replace the CrossOver's bundled MoltenVK with this build.
+    /// Optional: also replace the CrossOver's bundled MoltenVK with this build. Removes
+    /// KosmicKrisp, since the Vulkan menu picks one driver.
     var moltenVK: MoltenVKBuild?
+    /// Optional: replace CrossOver's DXVK with this build.
+    var dxvk: DXVKBuild?
+    /// Optional: add KosmicKrisp beside MoltenVK.
+    var kosmicKrisp: KosmicKrispBuild?
+    /// Every game in the app uses KosmicKrisp. Off for NotProton, where games opt in one by one.
+    var kosmicKrispEverywhere = false
+    /// Where the Vulkan loader and the switch come from: the app's own resources.
+    var kosmicKrispSupport: URL? = KosmicKrispLibrary.bundled
     let mode: PatchMode
-    /// Whether an in-place patch renames the app after what it carries. Off keeps the path that
-    /// aliases, Dock entries, launchers and existing bottle sessions already point at.
-    var renameInPlace = true
     /// Whether an in-place patch outside Applications is moved into it. Off for NotProton, which
     /// tracks a CrossOver it was given by its path.
     var moveToApplications = true
@@ -46,6 +52,11 @@ struct PatchReceipt: Codable {
     var moltenVKBuild: String?
     var moltenVKVersion: String?
     var moltenVKSlots: [String]?
+    var dxvkBuild: String?
+    var dxvkStock: String?
+    var kosmicKrispBuild: String?
+    /// Whether that build can run DXVK 2.x, as its check found when it was added. Nil when unknown.
+    var kosmicKrispRunsDXVK2: Bool?
     let environment: [String: String]
 
     static func read(_ file: URL) -> PatchReceipt? {
@@ -150,8 +161,24 @@ struct PatchJob {
         // 1. Make sure the stored toolkit is intact before touching anything.
         onStep(.checkingToolkit)
         try token.checkpoint()
-        guard request.toolkit != nil || request.dxmt != nil || request.moltenVK != nil else {
-            throw PatchError.io("Nothing to install: choose a Game Porting Toolkit, a DXMT build or a MoltenVK build.")
+        guard request.toolkit != nil || request.dxmt != nil || request.moltenVK != nil
+                || request.dxvk != nil || request.kosmicKrisp != nil else {
+            throw PatchError.io("Nothing to install: choose a Game Porting Toolkit, DXMT, DXVK or a Vulkan driver.")
+        }
+        if let build = request.dxvk, !build.runsOnMoltenVK, request.kosmicKrisp == nil,
+           request.moltenVK != nil || !src.hasKosmicKrisp {
+            throw PatchError.io("\(build.displayName) needs KosmicKrisp, and this CrossOver would only have MoltenVK. Choose KosmicKrisp in the Vulkan menu too, or a DXVK 1.x build.")
+        }
+        let previousReceipt = existingReceipt(in: src)
+        if let build = request.dxvk, !build.runsOnMoltenVK {
+            let runsDXVK2 = request.kosmicKrisp.map(\.runsDXVK2) ?? previousReceipt?.kosmicKrispRunsDXVK2
+            if runsDXVK2 == false {
+                throw PatchError.io("This KosmicKrisp build lacks fillModeNonSolid, so \(build.displayName) can't run on it. Use a KosmicKrisp build that adds it, or a DXVK 1.x build.")
+            }
+        }
+        // Taking KosmicKrisp out would leave a DXVK 2.x already in here with no driver it runs on.
+        if request.moltenVK != nil, request.dxvk == nil, src.hasKosmicKrisp, src.hasDXVK2 {
+            throw PatchError.io("This CrossOver has DXVK 2.x or later, which needs KosmicKrisp. Choose a DXVK 1.x build too, or keep KosmicKrisp.")
         }
         var installedVersion: String?
         if let toolkit = request.toolkit {
@@ -269,6 +296,27 @@ struct PatchJob {
             }
         }
 
+        // 6b. DXVK, which games set to DXVK in CrossOver or NotProton load from lib/dxvk.
+        var dxvkStock: URL?
+        if let build = request.dxvk {
+            if let kept = installedDXVK(build, in: copy, receipt: previous) {
+                log("\(build.displayName) is already installed here; leaving it as it is.")
+                dxvkStock = kept
+            } else {
+                dxvkStock = try installDXVK(build, in: copy, within: dst, backup: backup)
+            }
+        }
+
+        // 6c. KosmicKrisp goes in beside MoltenVK, and choosing MoltenVK takes it out again.
+        var kosmicKrispChange: Bool?
+        if let build = request.kosmicKrisp {
+            try installKosmicKrisp(build, in: copy, within: dst, backup: backup)
+            kosmicKrispChange = true
+        } else if request.moltenVK != nil, copy.hasKosmicKrisp {
+            try removeKosmicKrisp(from: copy, within: dst, backup: backup)
+            kosmicKrispChange = false
+        }
+
         // 7. Verify and record what happened. A component this run left alone is still in the app,
         //    so what an earlier patch recorded about it is carried forward rather than dropped:
         //    the receipt has to describe the app as it now is, not just this one run.
@@ -300,6 +348,20 @@ struct PatchJob {
         let dxmtVersion: String? = dxmt?.version ?? previous?.dxmtVersion
         let moltenVKName: String? = moltenVK?.name ?? previous?.moltenVKBuild
         let moltenVKVersion: String? = moltenVK?.version ?? previous?.moltenVKVersion
+        let dxvk = dxvkStock == nil ? nil : request.dxvk
+        let dxvkName: String? = dxvk?.name ?? previous?.dxvkBuild
+        let relativeDXVKStock: String? = dxvkStock.map { String($0.path.dropFirst(dst.path.count + 1)) }
+            ?? previous?.dxvkStock
+        let kosmicKrispName: String? = switch kosmicKrispChange {
+        case true?: request.kosmicKrisp?.name
+        case false?: nil
+        case nil: previous?.kosmicKrispBuild
+        }
+        let kosmicKrispRunsDXVK2: Bool? = switch kosmicKrispChange {
+        case true?: request.kosmicKrisp?.runsDXVK2
+        case false?: nil
+        case nil: previous?.kosmicKrispRunsDXVK2
+        }
         let receipt = PatchReceipt(
             tool: "GPTKPatcher " + Self.toolVersion, date: Date(),
             // Preview builds put a date in CFBundleShortVersionString and the real version in
@@ -317,6 +379,10 @@ struct PatchJob {
             moltenVKBuild: moltenVKName,
             moltenVKVersion: moltenVKVersion,
             moltenVKSlots: carriedSlots,
+            dxvkBuild: dxvkName,
+            dxvkStock: relativeDXVKStock,
+            kosmicKrispBuild: kosmicKrispName,
+            kosmicKrispRunsDXVK2: kosmicKrispRunsDXVK2,
             environment: environment)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -340,6 +406,19 @@ struct PatchJob {
                 throw PatchError.io("CrossOver.conf is missing. DLSS settings cannot be installed. Use a fresh CrossOver download.")
             }
         }
+        // Read by the switch: on for every game in a CrossOver patched for itself whenever it has
+        // KosmicKrisp, including one first given it for NotProton, and off once it is gone.
+        let everyGame: Bool? = kosmicKrispChange == false ? false
+            : request.kosmicKrispEverywhere && copy.hasKosmicKrisp ? true : nil
+        if let everyGame {
+            let conf = copy.globalConfig
+            try FileSafety.requireContained(conf, in: dst)
+            try backup.capture(conf)
+            try backup.capture(conf.appendingPathExtension("gptkpatcher.bak"))
+            if try CXConfig.set(KosmicKrispLibrary.switchVariable, to: everyGame ? "1" : nil, in: conf) {
+                log(everyGame ? "Every game in this CrossOver now uses KosmicKrisp." : "Games use MoltenVK again.")
+            }
+        }
         for bottle in request.bottles {
             try token.checkpoint()
             try backup.capture(bottle.conf)
@@ -360,28 +439,9 @@ struct PatchJob {
         try token.checkpoint()
         rollback = nil
 
-        // 9. An in-place patch keeps its name unless renaming was asked for. CrossOver's helpers
-        //    find the app by bundle identifier, so a rename is safe; a taken name is left alone.
+        // 9. An in-place patch keeps its name: bottles store CrossOver's path in their launchers
+        //    and registry, so renaming it breaks every bottle it already set up.
         var finalURL = dst
-        if request.mode == .inPlace, !request.renameInPlace {
-            log("Kept the name \(dst.lastPathComponent): renaming would change the path aliases and bottle sessions point at.")
-        } else if request.mode == .inPlace {
-            let wanted = "\(src.name) (\(Self.nameComponent(for: receipt))).app"
-            let target = dst.deletingLastPathComponent().appendingPathComponent(wanted)
-            if dst.lastPathComponent == wanted {
-                log("Name already says what this copy carries.")
-            } else if fm.fileExists(atPath: target.path) {
-                log("Kept the name \(dst.lastPathComponent): \(wanted) already exists in that folder.")
-            } else {
-                do {
-                    try fm.moveItem(at: dst, to: target)
-                    finalURL = target
-                    log("Renamed to \(wanted)")
-                } catch {
-                    log("Kept the name \(dst.lastPathComponent): rename failed (\(error.localizedDescription)).")
-                }
-            }
-        }
 
         // 10. A CrossOver patched where it was downloaded belongs in Applications, as CrossOver itself
         //    offers on first launch. Move it there unless something with that name is already there.
@@ -401,10 +461,17 @@ struct PatchJob {
             }
         }
 
+        // 11. A CrossOver that moved leaves Wine's temporary loader folder pointing at its old path,
+        //     and every Wine process then fails to start.
+        let cleared = WineTemp.removeBroken()
+        if cleared > 0 { log("Cleared \(cleared) stale Wine loader folder(s) left from an earlier location.") }
+
         var carries: [String] = []
         if let installedVersion { carries.append("D3DMetal \(installedVersion)") }
         if let build = dxmt { carries.append("DXMT \(build.version)") }
         if let build = moltenVK { carries.append("MoltenVK “\(build.name)”") }
+        if let build = dxvk { carries.append(build.displayName) }
+        if let build = request.kosmicKrisp { carries.append(build.displayName) }
         log("Done. \(finalURL.lastPathComponent) now carries \(carries.joined(separator: " and ")).")
         return finalURL
     }
@@ -414,6 +481,8 @@ struct PatchJob {
     static func nameComponent(for receipt: PatchReceipt) -> String {
         components(gptk: receipt.gptkD3DMetalVersion, dxmt: receipt.dxmtVersion,
                    moltenVK: receipt.moltenVKBuild.map { _ in receipt.moltenVKVersion },
+                   dxvk: receipt.dxvkBuild.map(DXVKLibrary.displayName(for:)),
+                   kosmicKrisp: receipt.kosmicKrispBuild.map(KosmicKrispLibrary.displayName(for:)),
                    games: games(moltenVKBuild: receipt.moltenVKBuild))
     }
 
@@ -424,14 +493,17 @@ struct PatchJob {
     }
 
     /// The same list, from what is about to be installed rather than from a receipt.
-    static func components(gptk: String?, dxmt: String?, moltenVK: String??, games: [String] = []) -> String {
+    static func components(gptk: String?, dxmt: String?, moltenVK: String??, dxvk: String? = nil,
+                           kosmicKrisp: String? = nil, games: [String] = []) -> String {
         var parts: [String] = []
         if let gptk { parts.append("GPTK \(gptk)") }
         if let dxmt { parts.append("DXMT \(dxmt)") }
+        if let dxvk { parts.append(dxvk) }
         if let moltenVK {
             // The version, never the build's own name, which is a file name nobody chose.
             parts.append(moltenVK.flatMap { $0.isEmpty ? nil : "MoltenVK \($0)" } ?? "MoltenVK")
         }
+        if let kosmicKrisp { parts.append(kosmicKrisp) }
         // The games a change was made for, so a copy set up for one game is not mistaken for a
         // general one. The name has to survive being a file name, so no slashes or colons.
         parts += games.map { $0.replacingOccurrences(of: "/", with: " ") }
@@ -580,6 +652,120 @@ struct PatchJob {
         }
         try Quarantine.strip(under: bundle, token: token)
         return relative
+    }
+
+    /// The stock backup when this build is already in `lib/dxvk`, or nil to install it.
+    private func installedDXVK(_ build: DXVKBuild, in copy: CrossOverBundle, receipt: PatchReceipt?) -> URL? {
+        guard receipt?.dxvkBuild == build.name else { return nil }
+        let dir = copy.sharedSupport.appendingPathComponent("lib/dxvk")
+        let stock = dir.deletingLastPathComponent().appendingPathComponent("dxvk.stock")
+        let marker = "x86_64-windows/d3d11.dll"
+        guard FileSafety.exists(stock), DXVKLibrary.isValid(dir),
+              fileSize(dir.appendingPathComponent(marker)) == fileSize(build.path.appendingPathComponent(marker)) else { return nil }
+        return stock
+    }
+
+    /// Replaces `lib/dxvk`, keeping the first stock copy as `dxvk.stock`. A 1.x build gets the
+    /// stock files it leaves out, as Gcenx's leaves out d3d9. A 2.x build does not: CrossOver's
+    /// d3d10.dll is the 1.x one and would not work with it, while Wine's own does.
+    private func installDXVK(_ build: DXVKBuild, in copy: CrossOverBundle, within bundle: URL,
+                             backup: FileBackup) throws -> URL? {
+        try token.checkpoint()
+        guard DXVKLibrary.isValid(build.path) else {
+            throw PatchError.io("The library copy of \(build.displayName) is incomplete. Remove it from the DXVK menu and add it again.")
+        }
+        let dir = copy.sharedSupport.appendingPathComponent("lib/dxvk")
+        guard fm.isDirectory(dir) else {
+            log("Warning: this CrossOver has no lib/dxvk folder, so DXVK was skipped.")
+            return nil
+        }
+        let stock = dir.deletingLastPathComponent().appendingPathComponent("dxvk.stock")
+        try FileSafety.requireContained(stock, in: bundle)
+        try Shell.check("/bin/chmod", ["-R", "u+w", dir.path], token: token)
+        try backup.capture(dir)
+        try backup.capture(stock)
+        if !FileSafety.exists(stock) {
+            try fm.copyItem(at: dir, to: stock)
+            log("Kept the stock DXVK as \(stock.lastPathComponent)")
+        }
+        try fm.removeItem(at: dir)
+        try fm.createDirectory(at: dir, withIntermediateDirectories: false)
+        log("Copying \(build.displayName) files from the library…")
+        try Shell.check("/bin/cp", ["-Rp", build.path.path + "/.", dir.path], token: token)
+        try? fm.removeItem(at: dir.appendingPathComponent(DXVKLibrary.manifestName))
+        try Shell.check("/bin/chmod", ["-R", "u+w", dir.path], token: token)
+        try Quarantine.strip(under: dir, token: token)
+
+        for arch in ((try? fm.contentsOfDirectory(atPath: stock.path)) ?? []).sorted() where !arch.hasPrefix(".") {
+            let target = dir.appendingPathComponent(arch)
+            if !FileSafety.exists(target) {
+                try fm.copyItem(at: stock.appendingPathComponent(arch), to: target)
+                log("Kept the stock \(arch) DXVK files; this build does not ship them.")
+                continue
+            }
+            guard build.runsOnMoltenVK else { continue }
+            for file in ((try? fm.contentsOfDirectory(atPath: stock.appendingPathComponent(arch).path)) ?? []).sorted()
+            where !FileSafety.exists(target.appendingPathComponent(file)) {
+                try fm.copyItem(at: stock.appendingPathComponent(arch).appendingPathComponent(file),
+                                to: target.appendingPathComponent(file))
+                log("Kept the stock \(arch)/\(file); this build does not ship it.")
+            }
+        }
+        guard DXVKLibrary.isValid(dir) else {
+            throw PatchError.io("\(build.displayName) did not install correctly: x86_64-windows/d3d11.dll is missing afterwards.")
+        }
+        log("\(build.displayName) is in place.")
+        return stock
+    }
+
+    /// Puts the switch where Wine looks for MoltenVK first, and the loader, the driver and the
+    /// description the loader reads in lib64/kosmickrisp. MoltenVK itself is not touched.
+    private func installKosmicKrisp(_ build: KosmicKrispBuild, in copy: CrossOverBundle, within bundle: URL,
+                                    backup: FileBackup) throws {
+        try token.checkpoint()
+        guard KosmicKrispLibrary.isValid(build.path) else {
+            throw PatchError.io("The library copy of \(build.displayName) is incomplete. Remove it from the Vulkan menu and add it again.")
+        }
+        guard let support = request.kosmicKrispSupport,
+              fm.fileExists(atPath: support.appendingPathComponent(KosmicKrispLibrary.loaderName).path),
+              fm.fileExists(atPath: support.appendingPathComponent(MoltenVKLibrary.dylibName).path) else {
+            throw PatchError.io("This copy of GPTK Patcher Tool is missing its Vulkan loader. Download the app again.")
+        }
+        let moltenVK = copy.sharedSupport.appendingPathComponent("lib64").appendingPathComponent(MoltenVKLibrary.dylibName)
+        guard fm.fileExists(atPath: moltenVK.path), fm.isDirectory(copy.kosmicKrispSwitch.deletingLastPathComponent()) else {
+            throw PatchError.io("This CrossOver keeps its Vulkan driver somewhere this app doesn't know, so KosmicKrisp can't be added to it.")
+        }
+        let folder = copy.kosmicKrispFolder
+        let switchFile = copy.kosmicKrispSwitch
+        try FileSafety.requireContained(folder, in: bundle)
+        try FileSafety.requireContained(switchFile, in: bundle)
+        try backup.capture(folder)
+        try backup.capture(switchFile)
+        if FileSafety.exists(folder) { try fm.removeItem(at: folder) }
+
+        log("Copying \(build.displayName) from the library…")
+        try Shell.check("/bin/cp", ["-Rp", build.path.path + "/", folder.path], token: token)
+        try? fm.removeItem(at: folder.appendingPathComponent(KosmicKrispLibrary.manifestName))
+        // The loader shipped with this app, in place of any the build brought.
+        let loader = folder.appendingPathComponent(KosmicKrispLibrary.loaderName)
+        try? fm.removeItem(at: loader)
+        try fm.copyItem(at: support.appendingPathComponent(KosmicKrispLibrary.loaderName), to: loader)
+        try KosmicKrispLibrary.driverDescription(for: folder).write(to: folder.appendingPathComponent(KosmicKrispLibrary.icdName))
+        if FileSafety.exists(switchFile) { try fm.removeItem(at: switchFile) }
+        try fm.copyItem(at: support.appendingPathComponent(MoltenVKLibrary.dylibName), to: switchFile)
+        try Shell.check("/bin/chmod", ["-R", "u+w", folder.path], token: token)
+        try Quarantine.strip(under: folder, token: token)
+        try Quarantine.strip(under: switchFile, token: token)
+        log("\(build.displayName) is in place beside MoltenVK.")
+    }
+
+    private func removeKosmicKrisp(from copy: CrossOverBundle, within bundle: URL, backup: FileBackup) throws {
+        for item in [copy.kosmicKrispSwitch, copy.kosmicKrispFolder] {
+            try FileSafety.requireContained(item, in: bundle)
+            try backup.capture(item)
+            try fm.removeItem(at: item)
+        }
+        log("Removed KosmicKrisp; MoltenVK is the Vulkan driver again.")
     }
 
     // MARK: - Rollback

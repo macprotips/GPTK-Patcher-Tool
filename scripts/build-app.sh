@@ -38,9 +38,28 @@ else
     echo "No MoltenVK build to package. Run scripts/build-moltenvk.sh standard first, or set MOLTENVK_BUNDLE." >&2
 fi
 
+# What KosmicKrisp needs from the app: the switch Wine loads in place of MoltenVK, and the
+# Vulkan loader between Wine and the driver. Built by scripts/build-vulkan-loader.sh; set
+# VULKAN_LOADER to package a different one.
+LOADER_SRC="${VULKAN_LOADER:-}"
+if [ -z "$LOADER_SRC" ]; then
+    LOADER_SRC="$(ls -td "$HOME/Library/Application Support/GPTKPatcher/VulkanLoader-builds"/* 2>/dev/null | head -1)"
+fi
+if [ -n "$LOADER_SRC" ] && [ -f "$LOADER_SRC/libvulkan.1.dylib" ]; then
+    KK="$APP/Contents/Resources/KosmicKrisp"
+    mkdir -p "$KK"
+    cp "$LOADER_SRC/libvulkan.1.dylib" "$LOADER_SRC/LICENSE" "$LOADER_SRC/NOTICE.txt" "$KK/"
+    xcrun clang -dynamiclib -arch x86_64 -arch arm64 -mmacosx-version-min=14.0 -O2 \
+        -install_name @rpath/libMoltenVK.dylib kosmickrisp/switch.c -o "$KK/libMoltenVK.dylib"
+    xcrun clang -arch x86_64 -arch arm64 -mmacosx-version-min=14.0 -O2 kosmickrisp/probe.c -o "$KK/vulkan-probe"
+    echo "Packaged the Vulkan loader from $LOADER_SRC"
+else
+    echo "No Vulkan loader to package. Run scripts/build-vulkan-loader.sh first, or set VULKAN_LOADER." >&2
+fi
+
 # Nested code is signed first, as the notarized release build does, so the local app is put
 # together the same way.
-find "$APP/Contents/Resources" -name '*.dylib' -print0 2>/dev/null |
+find "$APP/Contents/Resources" \( -name '*.dylib' -o -name vulkan-probe \) -print0 2>/dev/null |
     while IFS= read -r -d '' lib; do codesign --force --sign - "$lib"; done
 codesign --force --sign - "$APP" >/dev/null
 echo "Built $APP"

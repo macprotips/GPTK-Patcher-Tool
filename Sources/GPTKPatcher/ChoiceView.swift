@@ -45,7 +45,7 @@ struct ChoiceView: View {
         } else {
             // Not a button: the only thing to press in it is Locate.
             rows(place, available: false)
-                .modifier(InputTileChrome(targeted: false, isEmpty: false, isError: false, cornerRadius: 12))
+                .modifier(BoxChrome(cornerRadius: 12))
         }
     }
 
@@ -88,15 +88,14 @@ struct ChoiceView: View {
     }
 }
 
-/// The square behind a choice that can be made: the window's tile chrome, brighter under the
+/// The square behind a choice that can be made: the window's box style, in accent under the
 /// pointer.
 private struct ChoiceTileStyle: ButtonStyle {
     @State private var hovering = false
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .modifier(InputTileChrome(targeted: hovering || configuration.isPressed,
-                                      isEmpty: false, isError: false, cornerRadius: 12))
+            .modifier(BoxChrome(targeted: hovering || configuration.isPressed, cornerRadius: 12))
             .onHover { hovering = $0 }
     }
 }
