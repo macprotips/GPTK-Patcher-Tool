@@ -17,9 +17,8 @@ redistributed here; you supply your own copy and its licence travels with it.
 Releases are downloaded by you, not by this tool.
 
 **DXVK** is [doitsujin/dxvk](https://github.com/doitsujin/dxvk), zlib, which translates Direct3D 8
-to 11 to Vulkan. The 1.x builds that run on MoltenVK are [Gcenx/DXVK-macOS](https://github.com/Gcenx/DXVK-macOS)
-and [pythonlover02/DXVK-Sarek](https://github.com/pythonlover02/DXVK-Sarek). Releases are downloaded
-by you. The app marks each DLL as a Wine built-in, as winebuild does, so CrossOver loads it.
+to 11 to Vulkan. [Gcenx/DXVK-macOS](https://github.com/Gcenx/DXVK-macOS) is the 1.x build that runs
+on MoltenVK. Releases are downloaded by you. The app marks each DLL as a Wine built-in, as winebuild does, so CrossOver loads it.
 
 **KosmicKrisp** is LunarG's Vulkan driver for Apple Silicon, part of
 [Mesa](https://gitlab.freedesktop.org/mesa/mesa) under MIT. CrossOver needs an Intel build, which

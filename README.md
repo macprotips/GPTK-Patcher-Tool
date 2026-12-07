@@ -50,9 +50,7 @@ sit on a black screen for a few minutes while shaders compile.
 ## DXVK and KosmicKrisp
 
 DXVK runs games whose bottle is set to DXVK in CrossOver, or that are set to DXVK in NotProton's
-panel. Builds based on DXVK 1.x run on MoltenVK:
-[DXVK-macOS](https://github.com/Gcenx/DXVK-macOS/releases) and
-[DXVK-Sarek](https://github.com/pythonlover02/DXVK-Sarek/releases).
+panel. [DXVK-macOS](https://github.com/Gcenx/DXVK-macOS/releases) runs on MoltenVK.
 [DXVK](https://github.com/doitsujin/dxvk/releases) 2.0 and later need KosmicKrisp.
 
 KosmicKrisp is LunarG's Vulkan driver for Apple Silicon and needs macOS 26 or later. CrossOver runs
