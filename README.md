@@ -6,6 +6,8 @@ KosmicKrisp, and routes DLSS to MetalFX.
 **[Download](https://github.com/macprotips/GPTK-Patcher-Tool/releases/latest)** (signed and
 notarized). DXMT, DXVK and Vulkan support is beta.
 
+<p align="center"><img src="docs/screenshot.webp" width="640" alt="GPTK Patcher Tool patching CrossOver 26.3"></p>
+
 ## You need
 
 - macOS 14 or later, Apple Silicon.
