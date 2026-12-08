@@ -7,7 +7,7 @@ struct KosmicKrispBuild: Identifiable, Hashable, Sendable {
     let path: URL
     let architectures: [String]
     let importedAt: Date
-    /// Whether it has what DXVK 2.x and later need, as the probe found. Nil when not checked.
+    /// Whether it has fillModeNonSolid, which upstream DXVK 2.x and later need, as the probe found. Nil when not checked.
     var runsDXVK2: Bool?
 
     var id: String { name }
@@ -20,7 +20,7 @@ struct KosmicKrispBuild: Identifiable, Hashable, Sendable {
     var detail: String {
         let dxvk = switch runsDXVK2 {
         case true?: "Runs every DXVK"
-        case false?: "Runs DXVK 1.x only"
+        case false?: "Runs DXVK 1.x and Sikarugir's DXVK"
         case nil: nil as String?
         }
         return ([architectures.joined(separator: " + "), dxvk, "added by you"] as [String?]).compactMap { $0 }.joined(separator: " · ")
@@ -155,8 +155,8 @@ enum KosmicKrispLibrary {
     }
 
     /// Starts the build on this Mac's GPU through the app's loader, as Wine will, and reports
-    /// whether it has fillModeNonSolid, which DXVK 2.x and later refuse to start without and
-    /// upstream KosmicKrisp does not offer yet. Nil when the app has no probe to run.
+    /// whether it has fillModeNonSolid, which upstream DXVK 2.x and later refuse to start
+    /// without and upstream KosmicKrisp does not offer yet. Nil when the app has no probe to run.
     private static func probe(_ folder: URL, support: URL?, token: CancellationToken?, log: (String) -> Void) throws -> Bool? {
         let fm = FileManager.default
         guard let support, fm.isExecutableFile(atPath: support.appendingPathComponent(probeName).path) else { return nil }

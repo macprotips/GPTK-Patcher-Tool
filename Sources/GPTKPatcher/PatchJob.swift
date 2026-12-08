@@ -170,10 +170,12 @@ struct PatchJob {
             throw PatchError.io("\(build.displayName) needs KosmicKrisp, and this CrossOver would only have MoltenVK. Choose KosmicKrisp in the Vulkan menu too, or a DXVK 1.x build.")
         }
         let previousReceipt = existingReceipt(in: src)
-        if let build = request.dxvk, !build.runsOnMoltenVK {
-            let runsDXVK2 = request.kosmicKrisp.map(\.runsDXVK2) ?? previousReceipt?.kosmicKrispRunsDXVK2
-            if runsDXVK2 == false {
-                throw PatchError.io("This KosmicKrisp build lacks fillModeNonSolid, so \(build.displayName) can't run on it. Use a KosmicKrisp build that adds it, or a DXVK 1.x build.")
+        if request.dxvk != nil || request.kosmicKrisp != nil,
+           request.dxvk?.needsFillModeNonSolid ?? src.dxvkNeedsFillModeNonSolid {
+            let hasFillMode = request.kosmicKrisp.map(\.runsDXVK2)
+                ?? (request.moltenVK == nil ? previousReceipt?.kosmicKrispRunsDXVK2 : nil)
+            if hasFillMode == false {
+                throw PatchError.io("\(request.kosmicKrisp?.displayName ?? "This CrossOver's KosmicKrisp") lacks fillModeNonSolid, which \(request.dxvk?.displayName ?? "its DXVK") needs. Use a DXVK build from Sikarugir-App/dxvk or DXVK 1.x, or a KosmicKrisp build with fillModeNonSolid.")
             }
         }
         // Taking KosmicKrisp out would leave a DXVK 2.x already in here with no driver it runs on.

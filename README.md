@@ -52,14 +52,18 @@ sit on a black screen for a few minutes while shaders compile.
 ## DXVK and KosmicKrisp
 
 DXVK runs games whose bottle is set to DXVK in CrossOver, or that are set to DXVK in NotProton's
-panel. [DXVK-macOS](https://github.com/Gcenx/DXVK-macOS/releases) runs on MoltenVK.
-[DXVK](https://github.com/doitsujin/dxvk/releases) 2.0 and later need KosmicKrisp.
+panel. Get it from [Sikarugir-App/dxvk](https://github.com/Sikarugir-App/dxvk/releases), the
+`dxvk-v….tar.gz` file. 1.10.3 runs on MoltenVK; 2.x and later need KosmicKrisp.
 
-KosmicKrisp is LunarG's Vulkan driver for Apple Silicon and needs macOS 26 or later. CrossOver runs
-as Intel code, so the build has to include x86_64, as
-[MacLauncher's](https://github.com/procrastinine/maclauncher-builds/releases) does. When you add a
-build, the app starts it on your GPU to check that it works and whether it can run DXVK 2.x.
-Upstream KosmicKrisp can't run DXVK 2.x yet; MacLauncher's can.
+KosmicKrisp is LunarG's Vulkan driver for Apple Silicon and needs macOS 26 or later. Get
+`kosmickrisp-x86_64.zip` from
+[Sikarugir-App/mesa-kosmickrisp](https://github.com/Sikarugir-App/mesa-kosmickrisp/releases); CrossOver
+runs as Intel code, so it needs the x86_64 build. When you add a build, the app starts it on your GPU
+to check that it works.
+
+[Upstream DXVK](https://github.com/doitsujin/dxvk/releases) 2.x and later also need a KosmicKrisp
+with fillModeNonSolid, such as [MacLauncher's](https://github.com/procrastinine/maclauncher-builds/releases).
+Sikarugir's DXVK builds don't, and the app tells you if a pair won't work together.
 
 Choose KosmicKrisp in the Vulkan menu. In a patched CrossOver every game then uses it, and
 choosing a MoltenVK build takes it out again. Under NotProton, MoltenVK stays the default and

@@ -1570,6 +1570,41 @@ extension StabilityTests {
                        "CrossOver's 1.x d3d10.dll would not work with it; Wine's own does")
     }
 
+    func testSikarugirDXVKRunsOnAKosmicKrispWithoutFillModeNonSolid() throws {
+        let (app, _) = try fixture()
+        try addStockDXVK(to: app)
+        var (kk, support) = try kosmicKrisp()
+        kk.runsDXVK2 = false
+        let build = try DXVKLibrary.importArchive(try release("dxvk-v3.2", [
+            "x64/d3d11.dll": dll("Vulkan 1.3 DXVK-Sikarugir"), "x64/dxgi.dll": dll("dxgi"),
+        ]), directory: dxvkLibrary()) { _ in }
+        XCTAssertTrue(build.bySikarugir)
+        XCTAssertFalse(build.needsFillModeNonSolid)
+        var job = request(app, nil)
+        job.dxvk = build
+        job.kosmicKrisp = kk
+        job.kosmicKrispSupport = support
+        try fm.removeItem(at: try PatchJob(request: job, log: { _ in }).run())
+
+        // Upstream DXVK already in the CrossOver blocks a switch to that driver.
+        let upstream = try DXVKLibrary.importArchive(try release("dxvk-3.2", [
+            "x64/d3d11.dll": dll("Vulkan 1.3"), "x64/dxgi.dll": dll("dxgi"),
+        ]), directory: dxvkLibrary()) { _ in }
+        XCTAssertTrue(upstream.needsFillModeNonSolid)
+        kk.runsDXVK2 = true
+        job.dxvk = upstream
+        job.kosmicKrisp = kk
+        let patched = try CrossOverBundle(url: try PatchJob(request: job, log: { _ in }).run())
+        XCTAssertTrue(patched.dxvkNeedsFillModeNonSolid)
+        kk.runsDXVK2 = false
+        var swap = request(patched, nil, mode: .inPlace)
+        swap.kosmicKrisp = kk
+        swap.kosmicKrispSupport = support
+        XCTAssertThrowsError(try PatchJob(request: swap, log: { _ in }).run()) {
+            XCTAssertTrue($0.localizedDescription.contains("fillModeNonSolid"), $0.localizedDescription)
+        }
+    }
+
     func testKosmicKrispGoesInBesideMoltenVKAndChoosingMoltenVKTakesItOut() throws {
         let (app, _) = try fixture()
         let moltenVK = try Data(contentsOf: mvkSlots(app.url)[0])

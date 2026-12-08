@@ -189,6 +189,9 @@ struct CrossOverBundle: Sendable {
         let dll = sharedSupport.appendingPathComponent("lib/dxvk/x86_64-windows/d3d11.dll")
         return FileManager.default.fileExists(atPath: dll.path) && !DXVKLibrary.isVersion1(dll)
     }
+    var dxvkNeedsFillModeNonSolid: Bool {
+        DXVKLibrary.needsFillModeNonSolid(sharedSupport.appendingPathComponent("lib/dxvk/x86_64-windows/d3d11.dll"))
+    }
 
     /// Where Wine looks for its Vulkan driver before lib64: the switch goes here.
     var kosmicKrispSwitch: URL { sharedSupport.appendingPathComponent("lib/wine/x86_64-unix/libMoltenVK.dylib") }

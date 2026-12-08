@@ -148,8 +148,14 @@ final class PatchEngine {
 
     /// Choosing MoltenVK takes KosmicKrisp out, which a DXVK 2.x already in this CrossOver needs.
     var vulkanIssue: String? {
-        guard selectedMoltenVK != nil, selectedDXVK == nil, crossOverHasKosmicKrisp, crossOverHasDXVK2 else { return nil }
-        return "This CrossOver has DXVK 2.x or later, which needs KosmicKrisp. Choose a DXVK 1.x build too, or keep KosmicKrisp."
+        guard selectedDXVK == nil else { return nil }
+        if selectedMoltenVK != nil, crossOverHasKosmicKrisp, crossOverHasDXVK2 {
+            return "This CrossOver has DXVK 2.x or later, which needs KosmicKrisp. Choose a DXVK 1.x build too, or keep KosmicKrisp."
+        }
+        if let build = selectedKosmicKrisp, build.runsDXVK2 == false, crossOverDXVKNeedsFillModeNonSolid {
+            return "\(build.displayName) can't run this CrossOver's DXVK, which needs fillModeNonSolid. Choose a DXVK build from Sikarugir-App/dxvk or DXVK 1.x too."
+        }
+        return nil
     }
 
     /// Under NotProton a DXVK 2.x replaces DXVK for every game, but only games given KosmicKrisp
@@ -159,8 +165,8 @@ final class PatchEngine {
         return "Replaces DXVK for every game, so each game set to DXVK needs KosmicKrisp turned on for it."
     }
 
-    /// DXVK 2.x and later need Vulkan 1.3, which MoltenVK does not have, and a KosmicKrisp
-    /// build with fillModeNonSolid.
+    /// DXVK 2.x and later need Vulkan 1.3, which MoltenVK does not have, and upstream's builds
+    /// a KosmicKrisp with fillModeNonSolid.
     var dxvkIssue: String? {
         guard let build = selectedDXVK, !build.runsOnMoltenVK else { return nil }
         let kosmicKrisp = selectedKosmicKrisp ?? (selectedMoltenVK == nil ? installedKosmicKrisp : nil)
@@ -174,8 +180,8 @@ final class PatchEngine {
         }
         // The library's record of the build, or what the receipt kept when it has gone from there.
         let runsDXVK2 = kosmicKrisp?.runsDXVK2 ?? (selectedKosmicKrisp == nil && selectedMoltenVK == nil ? installedKosmicKrispRunsDXVK2 : nil)
-        if runsDXVK2 == false {
-            return "\(kosmicKrisp?.displayName ?? "This KosmicKrisp") can't run \(build.displayName). Use a KosmicKrisp build that adds fillModeNonSolid, such as MacLauncher's, or a DXVK 1.x build."
+        if runsDXVK2 == false, build.needsFillModeNonSolid {
+            return "\(kosmicKrisp?.displayName ?? "This KosmicKrisp") can't run \(build.displayName), which needs fillModeNonSolid. Use a DXVK build from Sikarugir-App/dxvk or DXVK 1.x."
         }
         return nil
     }
@@ -188,6 +194,7 @@ final class PatchEngine {
     private var installedKosmicKrispName: String?
     private var installedKosmicKrispRunsDXVK2: Bool?
     private(set) var crossOverHasDXVK2 = false
+    private var crossOverDXVKNeedsFillModeNonSolid = false
 
     /// The name the copy will get. Never replaces anything: if the name is taken, a counter is added.
     var outputName: String {
@@ -727,6 +734,7 @@ final class PatchEngine {
         installedKosmicKrispName = receipt?.kosmicKrispBuild
         installedKosmicKrispRunsDXVK2 = receipt?.kosmicKrispRunsDXVK2
         crossOverHasDXVK2 = crossOver?.hasDXVK2 == true
+        crossOverDXVKNeedsFillModeNonSolid = crossOver?.dxvkNeedsFillModeNonSolid == true
         if crossOverHasKosmicKrisp {
             installedVulkan = "KosmicKrisp"
         } else {

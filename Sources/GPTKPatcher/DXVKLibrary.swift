@@ -10,8 +10,12 @@ struct DXVKBuild: Identifiable, Hashable, Sendable {
     let runsOnMoltenVK: Bool
     let path: URL
     let importedAt: Date
+    /// Built by Sikarugir for KosmicKrisp, which drops upstream's need for fillModeNonSolid.
+    var bySikarugir = false
 
     var id: String { name }
+
+    var needsFillModeNonSolid: Bool { !runsOnMoltenVK && !bySikarugir }
 
     var displayName: String { DXVKLibrary.displayName(for: name) }
 
@@ -69,7 +73,8 @@ enum DXVKLibrary {
             let path = directory.appendingPathComponent(name, isDirectory: true)
             guard isValid(path), let manifest = readManifest(in: path) else { return nil }
             return DXVKBuild(name: manifest.name, version: manifest.version, runsOnMoltenVK: manifest.runsOnMoltenVK,
-                             path: path, importedAt: manifest.importedAt)
+                             path: path, importedAt: manifest.importedAt,
+                             bySikarugir: isSikarugir(path.appendingPathComponent("x86_64-windows/d3d11.dll")))
         }
         .sorted { $0.importedAt > $1.importedAt }
     }
@@ -127,7 +132,8 @@ enum DXVKLibrary {
         let target = directory.appendingPathComponent(name, isDirectory: true)
         if fm.fileExists(atPath: target.path) { try fm.removeItem(at: target) }
         try fm.moveItem(at: staging, to: target)
-        let build = DXVKBuild(name: name, version: version, runsOnMoltenVK: runsOnMoltenVK, path: target, importedAt: manifest.importedAt)
+        let build = DXVKBuild(name: name, version: version, runsOnMoltenVK: runsOnMoltenVK, path: target, importedAt: manifest.importedAt,
+                              bySikarugir: isSikarugir(target.appendingPathComponent("x86_64-windows/d3d11.dll")))
         log("Added \(build.displayName) to the library. \(build.detail).")
         return build
     }
@@ -165,6 +171,18 @@ enum DXVKLibrary {
     static func isVersion1(_ d3d11: URL) -> Bool {
         guard let data = try? Data(contentsOf: d3d11, options: .mappedIfSafe) else { return false }
         return data.range(of: Data("Failed to create Vulkan 1.1 instance".utf8)) != nil
+    }
+
+    /// Sikarugir's builds log as "DXVK-Sikarugir".
+    static func isSikarugir(_ d3d11: URL) -> Bool {
+        guard let data = try? Data(contentsOf: d3d11, options: .mappedIfSafe) else { return false }
+        return data.range(of: Data("DXVK-Sikarugir".utf8)) != nil
+    }
+
+    /// Upstream DXVK 2.x and later won't start on a driver without fillModeNonSolid, such as
+    /// upstream KosmicKrisp.
+    static func needsFillModeNonSolid(_ d3d11: URL) -> Bool {
+        FileManager.default.fileExists(atPath: d3d11.path) && !isVersion1(d3d11) && !isSikarugir(d3d11)
     }
 
     static let builtinMark = Data("Wine builtin DLL".utf8)

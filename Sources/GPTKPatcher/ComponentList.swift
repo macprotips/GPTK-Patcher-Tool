@@ -287,7 +287,7 @@ struct VulkanRow: View {
         var note: String?
         if let build = engine.selectedKosmicKrisp {
             note = (engine.forNotProton ? "Turned on per game" : "Every game uses it")
-                + (build.runsDXVK2 == false ? " · Runs DXVK 1.x only" : "")
+                + (build.runsDXVK2 == false ? " · Runs DXVK 1.x and Sikarugir's DXVK" : "")
         } else if let games = engine.selectedMoltenVK?.catalogue?.games {
             note = "For " + games.components(separatedBy: " · ").formatted(.list(type: .and))
         }
