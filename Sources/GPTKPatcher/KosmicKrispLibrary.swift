@@ -210,10 +210,11 @@ enum KosmicKrispLibrary {
         return drivers.first { MoltenVKLibrary.architectures(of: $0).contains("x86_64") } ?? drivers.first
     }
 
-    /// What a build folder holds for the driver: libraries, their descriptions and licences.
+    /// What a build folder holds for the driver: libraries, their descriptions, game fixes and licences.
     private static func belongsToBuild(_ item: String) -> Bool {
         let lower = item.lowercased()
-        return lower.hasSuffix(".dylib") || lower.hasSuffix(".json") || lower == "lib" || lower == "licenses"
+        return lower.hasSuffix(".dylib") || lower.hasSuffix(".json") || lower.hasSuffix(".conf")
+            || lower == "lib" || lower == "licenses"
     }
 
     /// The archive's or folder's name; a bare driver is named after the folder it sits in.

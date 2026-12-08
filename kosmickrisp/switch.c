@@ -39,6 +39,9 @@ __attribute__((constructor)) static void choose(void) {
             snprintf(path, sizeof path, "%s/lib64/kosmickrisp/kosmickrisp_icd.json", root);
             if (access(path, R_OK) == 0) {
                 setenv("VK_DRIVER_FILES", path, 0);   // a driver chosen by hand still wins
+                // Game fixes in the build's .conf files, for builds that read them.
+                snprintf(path, sizeof path, "%s/lib64/kosmickrisp", root);
+                setenv("DRIRC_CONFIGDIR", path, 0);
                 snprintf(path, sizeof path, "%s/lib64/kosmickrisp/libvulkan.1.dylib", root);
                 lib = open_driver(path);
             } else {

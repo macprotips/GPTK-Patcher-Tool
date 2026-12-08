@@ -1710,11 +1710,12 @@ extension StabilityTests {
         try fm.copyItem(at: URL(fileURLWithPath: "/usr/bin/true"), to: downloads.appendingPathComponent(KosmicKrispLibrary.driverName))
         try Data("compiler".utf8).write(to: downloads.appendingPathComponent("lib/libSPIRV-Tools.dylib"))
         try Data("photo".utf8).write(to: downloads.appendingPathComponent("holiday.jpg"))
+        try Data("<driconf/>".utf8).write(to: downloads.appendingPathComponent("00-kk-defaults.conf"))
         try fm.createDirectory(at: downloads.appendingPathComponent("Some Game"), withIntermediateDirectories: true)
         let build = try KosmicKrispLibrary.importBuild(downloads.appendingPathComponent(KosmicKrispLibrary.driverName),
                                                        directory: root.appendingPathComponent("kk-library"), support: nil) { _ in }
         let stored = Set(try fm.contentsOfDirectory(atPath: build.path.path))
-        XCTAssertEqual(stored, [KosmicKrispLibrary.driverName, "lib", KosmicKrispLibrary.manifestName])
+        XCTAssertEqual(stored, [KosmicKrispLibrary.driverName, "lib", "00-kk-defaults.conf", KosmicKrispLibrary.manifestName])
     }
 
     /// A CrossOver moved after it ran leaves Wine's loader folder linking to the old path. Only
@@ -1812,7 +1813,7 @@ extension StabilityTests {
         try #"""
             #include <stdlib.h>
             void *vkGetInstanceProcAddr(void *i, const char *n) { return (void *)NAME; }
-            void *vkGetDeviceProcAddr(void *d, const char *n) { return (void *)getenv("VK_DRIVER_FILES"); }
+            void *vkGetDeviceProcAddr(void *d, const char *n) { return (void *)getenv(n ? n : "VK_DRIVER_FILES"); }
             int vkCreateMetalSurfaceEXT(void *i, const void *c, const void *a, void *s) { return sizeof(NAME); }
             """#.write(to: driver, atomically: true, encoding: .utf8)
         for (name, out) in [("MoltenVK", cx.appendingPathComponent("lib64/libMoltenVK.dylib")),
@@ -1828,8 +1829,8 @@ extension StabilityTests {
                 void *(*gipa)(void *, const char *) = dlsym(h, "vkGetInstanceProcAddr");
                 void *(*gdpa)(void *, const char *) = dlsym(h, "vkGetDeviceProcAddr");
                 int (*surface)(void *, const void *, const void *, void *) = dlsym(h, "vkCreateMetalSurfaceEXT");
-                const char *files = gdpa(0, 0);
-                printf("%s %s %d\n", (const char *)gipa(0, 0), files ? files : "-", surface ? surface(0, 0, 0, 0) : 0);
+                const char *files = gdpa(0, 0), *conf = gdpa(0, "DRIRC_CONFIGDIR");
+                printf("%s %s %d %s\n", (const char *)gipa(0, 0), files ? files : "-", surface ? surface(0, 0, 0, 0) : 0, conf ? conf : "-");
             }
             """#.write(to: probe, atomically: true, encoding: .utf8)
         try Shell.check("/usr/bin/xcrun", ["clang", probe.path, "-o", root.appendingPathComponent("probe").path])
@@ -1848,15 +1849,16 @@ extension StabilityTests {
         }
         // The number is the driver's answer to vkCreateMetalSurfaceEXT, which Wine's Mac driver
         // looks up by name to give games a window to draw in.
-        XCTAssertEqual(try run([:]), "MoltenVK - 9")
-        XCTAssertEqual(try run(["KOSMICKRISP": "1"]), "MoltenVK - 9", "not installed yet: MoltenVK, not a broken Vulkan")
+        XCTAssertEqual(try run([:]), "MoltenVK - 9 -")
+        XCTAssertEqual(try run(["KOSMICKRISP": "1"]), "MoltenVK - 9 -", "not installed yet: MoltenVK, not a broken Vulkan")
         try XCTSkipUnless(KosmicKrispLibrary.isSupported, "KosmicKrisp needs macOS 26")
         try Data("{}".utf8).write(to: kk.appendingPathComponent("kosmickrisp_icd.json"))
         // The switch reports the real path, /private/var where the test made /var.
         let chosen = try run(["KOSMICKRISP": "1"])
-        XCTAssertTrue(chosen.hasPrefix("KosmicKrisp /") && chosen.hasSuffix("/CX/lib64/kosmickrisp/kosmickrisp_icd.json 12"), chosen)
-        XCTAssertEqual(try run(["KOSMICKRISP": "0"]), "MoltenVK - 9")
-        XCTAssertEqual(try run(["KOSMICKRISP": "1", "VK_DRIVER_FILES": "/chosen.json"]), "KosmicKrisp /chosen.json 12",
-                       "a driver chosen by hand still wins")
+        XCTAssertTrue(chosen.hasPrefix("KosmicKrisp /") && chosen.contains("/CX/lib64/kosmickrisp/kosmickrisp_icd.json 12 /")
+                      && chosen.hasSuffix("/CX/lib64/kosmickrisp"), chosen)
+        XCTAssertEqual(try run(["KOSMICKRISP": "0"]), "MoltenVK - 9 -")
+        XCTAssertEqual(try run(["KOSMICKRISP": "1", "VK_DRIVER_FILES": "/chosen.json", "DRIRC_CONFIGDIR": "/mine"]),
+                       "KosmicKrisp /chosen.json 12 /mine", "a driver and settings chosen by hand still win")
     }
 }
