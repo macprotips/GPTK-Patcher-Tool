@@ -17,15 +17,20 @@ redistributed here; you supply your own copy and its licence travels with it.
 Releases are downloaded by you, not by this tool.
 
 **DXVK** is [doitsujin/dxvk](https://github.com/doitsujin/dxvk), zlib, which translates Direct3D 8
-to 11 to Vulkan. [Sikarugir-App/dxvk](https://github.com/Sikarugir-App/dxvk) builds it for macOS,
-including a 1.x build that runs on MoltenVK. Releases are downloaded by you. The app marks each DLL as a Wine built-in, as winebuild does, so CrossOver loads it.
+to 11 to Vulkan. [Gcenx](https://github.com/Gcenx) builds it for macOS at
+[Sikarugir-App/dxvk](https://github.com/Sikarugir-App/dxvk), including a 1.x build that runs on
+MoltenVK and 2.x and later builds that run on KosmicKrisp without fillModeNonSolid. Releases are
+downloaded by you. The app marks each DLL as a Wine built-in, as winebuild does, so CrossOver
+loads it.
 
 **KosmicKrisp** is LunarG's Vulkan driver for Apple Silicon, part of
 [Mesa](https://gitlab.freedesktop.org/mesa/mesa) under MIT. CrossOver needs an Intel build, which
-[Sikarugir-App/mesa-kosmickrisp](https://github.com/Sikarugir-App/mesa-kosmickrisp) and
-[procrastinine/maclauncher-builds](https://github.com/procrastinine/maclauncher-builds) publish.
-Builds are downloaded by you. That the driver has to sit
-behind the Vulkan loader, and that CrossOver honours `CX_LIBVULKAN` only for WineD3D, comes from
+Gcenx publishes at [Sikarugir-App/mesa-kosmickrisp](https://github.com/Sikarugir-App/mesa-kosmickrisp)
+with game fixes built in, as does
+[procrastinine/maclauncher-builds](https://github.com/procrastinine/maclauncher-builds).
+Builds are downloaded by you. Thanks to Gcenx for helping get these builds working here.
+
+That the driver has to sit behind the Vulkan loader, and that CrossOver honours `CX_LIBVULKAN` only for WineD3D, comes from
 MacLauncher's documentation, [zef334/kosmickrisp-dxvk](https://github.com/zef334/kosmickrisp-dxvk)
 and Gcenx's notes on [wine!11538](https://gitlab.winehq.org/wine/wine/-/merge_requests/11538).
 
