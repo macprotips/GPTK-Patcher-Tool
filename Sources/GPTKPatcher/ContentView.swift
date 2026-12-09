@@ -396,6 +396,7 @@ struct ContentView: View {
                     }
                 } else {
                     Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+                    Button("Open CrossOver") { NSWorkspace.shared.open(url) }
                         .keyboardShortcut(.defaultAction)
                         .buttonStyle(.borderedProminent)
                 }
