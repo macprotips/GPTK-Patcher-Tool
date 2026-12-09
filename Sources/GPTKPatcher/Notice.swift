@@ -42,7 +42,8 @@ struct Notice<Action: View, Extra: View>: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                action().controlSize(.small)
+                .layoutPriority(1)
+                action().controlSize(.small).fixedSize()
             }
             extra().padding(.leading, 26)
         }

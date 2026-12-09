@@ -50,7 +50,7 @@ struct PatchedAppSettings: View {
             // Header
             VStack(alignment: .leading, spacing: 2) {
                 Text(app.name).font(.headline)
-                Text("GPTK \(app.gptkVersion)").font(.caption).foregroundStyle(.secondary)
+                Text(app.carries).font(.caption).foregroundStyle(.secondary)
             }
             .padding(.bottom, 20)
 
@@ -60,7 +60,7 @@ struct PatchedAppSettings: View {
                     Text("Apply to")
                     Spacer()
                     Picker("Apply to", selection: $scope) {
-                        Text("App defaults").tag(Scope.allBottles)
+                        Text("App Defaults").tag(Scope.allBottles)
                         if !bottles.isEmpty { Divider() }
                         ForEach(bottles) { bottle in
                             Text(bottle.name).tag(Scope.bottle(bottle))
@@ -107,8 +107,6 @@ struct PatchedAppSettings: View {
                             .accessibilityLabel("Frame rate limit")
                         Stepper("", value: $values.fpsValue, in: 1...1000).labelsHidden()
                         Text("fps").foregroundStyle(.secondary)
-                    } else {
-                        Text("Off").foregroundStyle(.secondary)
                     }
                     Toggle("", isOn: $values.fpsEnabled).toggleStyle(.switch).controlSize(.small).labelsHidden()
                         .accessibilityLabel("Frame Rate Cap")
@@ -118,7 +116,6 @@ struct PatchedAppSettings: View {
                 HStack(spacing: 8) {
                     Text("Metal Performance HUD")
                     Spacer()
-                    Text(values.hud ? "On" : "Off").foregroundStyle(.secondary)
                     Toggle("", isOn: $values.hud).toggleStyle(.switch).controlSize(.small).labelsHidden()
                         .accessibilityLabel("Metal Performance HUD")
                 }
@@ -242,7 +239,8 @@ struct PatchedAppSettings: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
-        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.orange.opacity(0.10)))
+        .background(Color.orange.opacity(0.10), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.orange.opacity(0.22), lineWidth: 1))
     }
 
     private func runningTitle(_ running: BottleEnv.RunningBottle) -> String {

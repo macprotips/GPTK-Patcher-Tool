@@ -34,11 +34,9 @@ struct PatchedAppRow: View {
             }
             Spacer(minLength: 8)
             Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([app.url]) }
-                .controlSize(.small)
             Button { showSettings.toggle() } label: {
                 Image(systemName: "gearshape")
             }
-            .controlSize(.small)
             .help("Options: frame rate cap, Metal HUD and Metal 4")
             .accessibilityLabel("Options for \(app.name)")
             .disabled(repairing)

@@ -63,8 +63,8 @@ struct CrossOverSection: View {
                     Divider().padding(.leading, 14)
                     FormRow {
                         RowText(title: "Mode", detail: engine.mode == .copy
-                                ? "Makes a patched copy and leaves this CrossOver as it is."
-                                : "Patches the selected version of CrossOver.")
+                                ? "Makes a patched copy. This CrossOver stays as it is."
+                                : "Patches this CrossOver directly.")
                     } trailing: {
                         Picker("Mode", selection: $engine.mode) {
                             Text("Duplicate").tag(PatchMode.copy)

@@ -61,7 +61,7 @@ struct ComponentRow<Choices: View>: View {
             }
         } trailing: {
             if error != nil, let onDismissError {
-                Button("Dismiss", action: onDismissError).controlSize(.small)
+                Button("Dismiss", action: onDismissError)
             }
             Group {
                 if importing {
