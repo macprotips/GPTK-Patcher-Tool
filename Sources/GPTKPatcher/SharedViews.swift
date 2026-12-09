@@ -13,6 +13,19 @@ struct SectionLabel: View {
     }
 }
 
+/// Shows the pointing hand while the mouse is over a view that acts as a button.
+struct PointingHandOnHover: ViewModifier {
+    var enabled = true
+    @State private var hovering = false
+
+    func body(content: Content) -> some View {
+        content
+            .onHover { hovering = $0 && enabled }
+            .onChange(of: hovering) { _, now in now ? NSCursor.pointingHand.push() : NSCursor.pop() }
+            .onDisappear { if hovering { NSCursor.pop() } }
+    }
+}
+
 /// The look of a grouped box: quiet fill and a hairline border, red when it holds an error, and
 /// accent while something is dragged over it.
 struct BoxChrome: ViewModifier {

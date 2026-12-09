@@ -68,9 +68,7 @@ struct ComponentRow<Choices: View>: View {
             .buttonStyle(.plain)
             .help(error ?? warning ?? "Add a \(name) build")
             .accessibilityLabel("Add a \(name) build")
-            .onHover { hovering = $0 && !engine.isBusy }
-            .onChange(of: hovering) { _, now in now ? NSCursor.pointingHand.push() : NSCursor.pop() }
-            .onDisappear { if hovering { NSCursor.pop() } }
+            .modifier(PointingHandOnHover(enabled: !engine.isBusy))
 
             if error != nil, let onDismissError {
                 Button("Dismiss", action: onDismissError)
@@ -97,8 +95,6 @@ struct ComponentRow<Choices: View>: View {
         .accessibilityLabel(name)
         .accessibilityValue(choice ?? "Unchanged")
     }
-
-    @State private var hovering = false
 }
 
 /// "Current 0.72 → 0.80 · Needs KosmicKrisp": what the CrossOver has, what the patch changes it to,

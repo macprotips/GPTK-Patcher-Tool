@@ -129,6 +129,7 @@ struct CrossOverSection: View {
                     Button("Change…", action: choose)
                 }
             }
+            .modifier(ChoosesCrossOver(enabled: !engine.forNotProton && !engine.isBusy, choose: choose))
         } else if engine.forNotProton {
             FormRow {
                 HStack(spacing: RowMetrics.iconGap) {
@@ -149,6 +150,7 @@ struct CrossOverSection: View {
             } trailing: {
                 Button("Choose…", action: choose)
             }
+            .modifier(ChoosesCrossOver(enabled: !engine.isBusy, choose: choose))
         }
     }
 
@@ -175,6 +177,24 @@ struct CrossOverSection: View {
             return text
         case .empty:
             return ""
+        }
+    }
+
+    /// The whole row picks a CrossOver, as its button does.
+    private struct ChoosesCrossOver: ViewModifier {
+        let enabled: Bool
+        let choose: () -> Void
+
+        func body(content: Content) -> some View {
+            if enabled {
+                content
+                    .contentShape(Rectangle())
+                    .onTapGesture(perform: choose)
+                    .help("Choose a CrossOver to patch")
+                    .modifier(PointingHandOnHover())
+            } else {
+                content
+            }
         }
     }
 
