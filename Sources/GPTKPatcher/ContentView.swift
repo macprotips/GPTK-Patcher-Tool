@@ -457,7 +457,7 @@ struct ContentView: View {
                         .confirmationDialog("Quit CrossOver and everything running from it?", isPresented: $confirmQuit) {
                             Button("Quit All and Patch", role: .destructive, action: engine.quitCrossOverAndPatch)
                         } message: {
-                            Text("Games and programs in its bottles are closed the way CrossOver closes them. Unsaved progress in them is lost.")
+                            Text("Unsaved progress in open games is lost.")
                         }
                 }
             }
