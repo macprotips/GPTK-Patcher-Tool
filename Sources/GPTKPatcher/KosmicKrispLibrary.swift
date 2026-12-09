@@ -48,6 +48,19 @@ enum KosmicKrispLibrary {
         name.range(of: #"\d+\.\d+(\.\d+)?(-devel)?"#, options: .regularExpression).map { String(name[$0]) }
     }
 
+    /// The Mesa version the driver carries beside its git hash, as in "27.0.0-devel (git-738cc953de)".
+    static func driverVersion(of driver: URL) -> String? {
+        guard let data = try? Data(contentsOf: driver, options: .alwaysMapped) else { return nil }
+        let marker = Data(" (git-".utf8)
+        var from = data.startIndex
+        while let hit = data.range(of: marker, in: from..<data.endIndex) {
+            let start = data[..<hit.lowerBound].lastIndex { $0 == 0 || $0 == 0x20 }.map { $0 + 1 } ?? data.startIndex
+            if let found = version(in: String(decoding: data[start..<hit.lowerBound], as: UTF8.self)) { return found }
+            from = hit.upperBound
+        }
+        return nil
+    }
+
     /// Built on Metal 4, so nothing older can run it.
     static var isSupported: Bool { ProcessInfo.processInfo.isOperatingSystemAtLeast(OperatingSystemVersion(majorVersion: 26, minorVersion: 0, patchVersion: 0)) }
 
@@ -133,7 +146,9 @@ enum KosmicKrispLibrary {
         try Shell.check("/bin/chmod", ["-R", "u+w", staging.path], token: token)
         try Quarantine.strip(under: staging, token: token)
 
-        let name = buildName(from: source, driver: driver)
+        var name = buildName(from: source, driver: driver)
+        // Some builds name no version, so it comes from the driver: "kosmickrisp-x86_64-27.0.0-devel".
+        if version(in: name) == nil, let found = driverVersion(of: driver) { name += "-" + found }
         guard FileSafety.isSafeComponent(name) else {
             throw PatchError.io("Rename the file or folder to something simpler; “\(name)” cannot be used as a name.")
         }
@@ -145,6 +160,11 @@ enum KosmicKrispLibrary {
         encoder.dateEncodingStrategy = .iso8601
         try encoder.encode(manifest).write(to: staging.appendingPathComponent(manifestName))
 
+        // The same driver added again, under any name, replaces the earlier copy.
+        let added = staging.appendingPathComponent(driverName).path
+        for other in list(directory: directory) where fm.contentsEqual(atPath: other.driver.path, andPath: added) {
+            try fm.removeItem(at: other.path)
+        }
         let target = directory.appendingPathComponent(name, isDirectory: true)
         if fm.fileExists(atPath: target.path) { try fm.removeItem(at: target) }
         try fm.moveItem(at: staging, to: target)

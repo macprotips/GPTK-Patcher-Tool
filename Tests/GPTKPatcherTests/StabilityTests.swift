@@ -1733,6 +1733,23 @@ extension StabilityTests {
         XCTAssertEqual(try fm.contentsOfDirectory(atPath: temp.path).sorted(), ["unrelated", "winetemp-1-2-3-0", "winetemp-7-8-9-0"])
     }
 
+    /// A build that names no version takes the driver's, and the same driver added again under
+    /// another name replaces the first copy instead of sitting beside it.
+    func testTheSameKosmicKrispAddedTwiceIsKeptOnce() throws {
+        let library = root.appendingPathComponent("kk-library")
+        var driver = try Data(contentsOf: URL(fileURLWithPath: "/usr/bin/true"))
+        driver.append(Data("\0SPIRV (git-123)\0Mesa 27.0.0-devel (git-738cc953de)\0".utf8))
+        for name in ["kosmickrisp-x86_64", "kosmickrisp-x86_64-20261128_1"] {
+            let folder = root.appendingPathComponent("Downloads/\(name)")
+            try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+            try driver.write(to: folder.appendingPathComponent(KosmicKrispLibrary.driverName))
+            _ = try KosmicKrispLibrary.importBuild(folder, directory: library, support: nil) { _ in }
+        }
+        let builds = KosmicKrispLibrary.list(directory: library)
+        XCTAssertEqual(builds.map(\.name), ["kosmickrisp-x86_64-20261128_1-27.0.0-devel"])
+        XCTAssertEqual(builds.first?.menuTitle, "KosmicKrisp 27.0.0-devel")
+    }
+
     func testAnArm64OnlyKosmicKrispBuildIsRefused() throws {
         XCTAssertThrowsError(try kosmicKrisp(arch: "arm64e")) { error in
             XCTAssertTrue(error.localizedDescription.contains("x86_64"), error.localizedDescription)
