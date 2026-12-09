@@ -43,23 +43,35 @@ struct ComponentRow<Choices: View>: View {
     @ViewBuilder let choices: () -> Choices
 
     var body: some View {
-        FormRow {
-            HStack(spacing: RowMetrics.iconGap) {
-                TileGlyph(text: glyphText, symbol: glyphSymbol, active: choice != nil, size: RowMetrics.iconSize)
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
-                        Text(name).font(.body.weight(.medium))
-                        if beta { BetaTag() }
+        HStack(spacing: 14) {
+            // Everything but the menu opens the file picker, as Add does.
+            Button(action: { if !engine.isBusy { onAdd() } }) {
+                HStack(spacing: RowMetrics.iconGap) {
+                    TileGlyph(text: glyphText, symbol: glyphSymbol, active: choice != nil, size: RowMetrics.iconSize)
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            Text(name).font(.body.weight(.medium))
+                            if beta { BetaTag() }
+                        }
+                        Text(error ?? warning ?? detail)
+                            .font(.caption)
+                            .foregroundStyle(error != nil ? AnyShapeStyle(.red) : warning != nil ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
+                            .lineLimit(3)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
-                    Text(error ?? warning ?? detail)
-                        .font(.caption)
-                        .foregroundStyle(error != nil ? AnyShapeStyle(.red) : warning != nil ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
-                        .lineLimit(3)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .help(error ?? warning ?? detail)
                 }
+                .padding(.leading, RowMetrics.padding)
+                .padding(.vertical, 10)
+                .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+                .contentShape(Rectangle())
             }
-        } trailing: {
+            .buttonStyle(.plain)
+            .help(error ?? warning ?? "Add a \(name) build")
+            .accessibilityLabel("Add a \(name) build")
+            .onHover { hovering = $0 && !engine.isBusy }
+            .onChange(of: hovering) { _, now in now ? NSCursor.pointingHand.push() : NSCursor.pop() }
+            .onDisappear { if hovering { NSCursor.pop() } }
+
             if error != nil, let onDismissError {
                 Button("Dismiss", action: onDismissError)
             }
@@ -79,11 +91,14 @@ struct ComponentRow<Choices: View>: View {
             }
             .fixedSize()
             .disabled(engine.isBusy)
+            .padding(.trailing, RowMetrics.padding)
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(name)
         .accessibilityValue(choice ?? "Unchanged")
     }
+
+    @State private var hovering = false
 }
 
 /// "Current 0.72 → 0.80 · Needs KosmicKrisp": what the CrossOver has, what the patch changes it to,
@@ -253,7 +268,7 @@ struct VulkanRow: View {
                      error: error, onDismissError: { engine.vulkanStatus = .empty },
                      warning: engine.vulkanIssue,
                      importing: engine.importingVulkan != nil,
-                     hasBuilds: true, addTitle: "Add MoltenVK Build…", onAdd: { add(kosmicKrisp: false) }) {
+                     hasBuilds: true, addTitle: "Add MoltenVK Build…", onAdd: addEither) {
             Picker("Vulkan driver", selection: selection) {
                 Text("Unchanged").tag(Choice?.none)
                 Section("MoltenVK") {
@@ -311,6 +326,14 @@ struct VulkanRow: View {
             case nil: engine.clearVulkan()
             }
         })
+    }
+
+    /// MoltenVK or KosmicKrisp, whichever the file turns out to be.
+    private func addEither() {
+        let kosmicKrisp = KosmicKrispLibrary.isSupported
+        guard let url = openPanel(kosmicKrisp ? "Choose a MoltenVK or KosmicKrisp build" : "Choose a MoltenVK build (libMoltenVK.dylib, or the archive it came in)",
+                                  folders: kosmicKrisp) else { return }
+        if !engine.route(url) { engine.vulkanStatus = .failed(kosmicKrisp ? "Not a MoltenVK or KosmicKrisp build." : "Not a MoltenVK build.") }
     }
 
     private func add(kosmicKrisp: Bool) {
