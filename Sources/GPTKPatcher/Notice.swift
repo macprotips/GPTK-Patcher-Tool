@@ -32,13 +32,16 @@ struct Notice<Action: View, Extra: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Image(systemName: symbol ?? kind.symbol)
-                    .foregroundStyle(kind.tint)
-                    .frame(width: 16)
-                Text(text)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+            // The button centres on the text; the icon stays on its first line.
+            HStack(alignment: .center, spacing: 10) {
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Image(systemName: symbol ?? kind.symbol)
+                        .foregroundStyle(kind.tint)
+                        .frame(width: 16)
+                    Text(text)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
                 action().controlSize(.small)
             }
             extra().padding(.leading, 26)
