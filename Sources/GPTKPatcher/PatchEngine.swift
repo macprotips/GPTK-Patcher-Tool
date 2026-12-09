@@ -14,8 +14,8 @@ struct Failure: Equatable {
     let message: String
     /// macOS refused the write, which the App Management privacy setting can lift.
     var needsPermission = false
-    /// Background services left behind by a bottle, which can be quit from the failure screen.
-    var leftovers: [Int32] = []
+    /// CrossOver or something it started is running, which can be quit from the failure screen.
+    var canQuit = false
 }
 
 enum Phase: Equatable {
@@ -991,20 +991,16 @@ final class PatchEngine {
 
     // MARK: Patching
 
-    /// Quits services a bottle left behind, then patches again. Each one is checked to still be
-    /// one of those services first, since a process id can be reused.
-    func quitLeftovers(_ pids: [Int32]) {
-        guard let crossOver else { return }
-        let app = crossOver.url
+    var isQuittingCrossOver = false
+
+    /// Quits CrossOver and everything running from it, then patches again.
+    func quitCrossOverAndPatch() {
+        guard let crossOver, !isQuittingCrossOver else { return }
+        isQuittingCrossOver = true
         Task.detached(priority: .userInitiated) {
-            let current = Set((BottleEnv.processesUsingApp(app) ?? []).map(\.pid))
-            let targets = pids.filter(current.contains)
-            targets.forEach { kill($0, SIGTERM) }
-            for _ in 0..<20 where targets.contains(where: { kill($0, 0) == 0 }) {
-                try? await Task.sleep(for: .milliseconds(250))
-            }
-            targets.filter { kill($0, 0) == 0 }.forEach { kill($0, SIGKILL) }
+            crossOver.quitEverything()
             await MainActor.run {
+                self.isQuittingCrossOver = false
                 self.reset()
                 self.patch()
             }
@@ -1014,16 +1010,10 @@ final class PatchEngine {
     func patch() {
         guard let crossOver, isReady else { return }
         if mode == .inPlace {
-            let running = NSRunningApplication.runningApplications(withBundleIdentifier: crossOver.identifier)
-            // A never-opened download runs from a hidden translocated copy, whose path differs.
-            let name = crossOver.url.lastPathComponent
-            if running.contains(where: {
-                guard let url = $0.bundleURL else { return false }
-                return url.standardizedFileURL == crossOver.url.standardizedFileURL
-                    || (url.path.contains("/AppTranslocation/") && url.lastPathComponent == name)
-            }) {
+            if !crossOver.runningInstances().isEmpty {
                 logLines = ["CrossOver is running from \(crossOver.url.path)."]
-                phase = .failed(Failure(title: "CrossOver is open", message: "Quit CrossOver before patching it in place, then try again."))
+                phase = .failed(Failure(title: "CrossOver is open", message: "Quit CrossOver before patching it in place, then try again.",
+                                        canQuit: true))
                 return
             }
         }
@@ -1128,8 +1118,10 @@ final class PatchEngine {
         let nsError = error as NSError
         let posix = (nsError.userInfo[NSUnderlyingErrorKey] as? NSError).flatMap { $0.domain == NSPOSIXErrorDomain ? $0.code : nil }
 
-        if case PatchError.leftoverServices(_, let pids) = error {
-            return Failure(title: title, message: error.localizedDescription, leftovers: pids)
+        switch error {
+        case PatchError.leftoverServices, PatchError.stillRunning:
+            return Failure(title: title, message: error.localizedDescription, canQuit: true)
+        default: break
         }
         if nsError.domain == NSCocoaErrorDomain {
             switch CocoaError.Code(rawValue: nsError.code) {

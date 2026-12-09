@@ -1367,7 +1367,7 @@ extension StabilityTests {
         XCTAssertNil(VDF.settingLaunchOptions("x", for: "20", in: "\"Other\" { }"), "no apps section, no write")
     }
 
-    func testABottleStillClosingIsToldApartFromOneLeftBehind() throws {
+    @MainActor func testABottleStillClosingIsToldApartFromOneLeftBehind() throws {
         let (app, _) = try fixture()
         func process(_ path: String, _ seconds: Int) -> BottleEnv.AppProcess {
             BottleEnv.AppProcess(pid: 1, name: String(path.split(separator: "\\").last!), seconds: seconds)
@@ -1383,8 +1383,26 @@ extension StabilityTests {
         }
         XCTAssertTrue(try XCTUnwrap(failure([process("svchost.exe", 5), process(#"C:\Games\DOOMx64vk.exe"#, 5)]))
             .localizedDescription.hasSuffix("Still running: DOOMx64vk.exe."), "a game is named, the services are not")
+        for error in [closing, failure([process("services.exe", 400_000)]), failure([process("Steam.exe", 5)])] {
+            XCTAssertTrue(PatchEngine.failure(for: try XCTUnwrap(error), destination: app.url).canQuit, "each offers Quit All")
+        }
+        XCTAssertFalse(PatchEngine.failure(for: PatchError.io("disk full"), destination: app.url).canQuit)
         XCTAssertEqual(BottleEnv.elapsedSeconds("04-17:50:22"), 4 * 86_400 + 17 * 3600 + 50 * 60 + 22)
         XCTAssertEqual(BottleEnv.elapsedSeconds("01:05"), 65)
+    }
+
+    /// Quitting asks first and ends a process that ignores the request.
+    func testEndingProcessesAsksThenForces() throws {
+        let polite = Process(), stubborn = Process()
+        polite.executableURL = URL(fileURLWithPath: "/bin/sleep"); polite.arguments = ["60"]
+        stubborn.executableURL = URL(fileURLWithPath: "/usr/bin/perl"); stubborn.arguments = ["-e", #"$SIG{TERM} = "IGNORE"; sleep 60"#]
+        try polite.run(); try stubborn.run()
+        Thread.sleep(forTimeInterval: 0.5) // let them start
+        BottleEnv.end([polite.processIdentifier, stubborn.processIdentifier])
+        polite.waitUntilExit(); stubborn.waitUntilExit()
+        XCTAssertEqual(polite.terminationReason, .uncaughtSignal)
+        XCTAssertEqual(polite.terminationStatus, SIGTERM)
+        XCTAssertEqual(stubborn.terminationStatus, SIGKILL)
     }
 
     /// A CrossOver without the DXMT folder skips DXMT, so nothing should claim it went in.

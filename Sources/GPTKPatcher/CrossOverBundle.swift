@@ -65,8 +65,9 @@ struct CrossOverBundle: Sendable {
         return executable
     }
 
-    func requireNotRunning() throws {
-        let active = NSRunningApplication.runningApplications(withBundleIdentifier: identifier).contains { app in
+    /// This CrossOver's own app processes.
+    func runningInstances() -> [NSRunningApplication] {
+        NSRunningApplication.runningApplications(withBundleIdentifier: identifier).filter { app in
             guard !app.isTerminated, let path = app.bundleURL else { return false }
             if path.resolvingSymlinksInPath().standardizedFileURL == url.standardizedFileURL { return true }
             // A never-opened download runs from a hidden translocated copy, whose path is a random
@@ -77,6 +78,10 @@ struct CrossOverBundle: Sendable {
                 && path.lastPathComponent == url.lastPathComponent
                 && (Bundle(url: path)?.infoDictionary?["CFBundleVersion"] as? String) == build
         }
+    }
+
+    func requireNotRunning() throws {
+        let active = !runningInstances().isEmpty
         guard let running = BottleEnv.processesUsingApp(url) else {
             if active { try explainRunning([]) }
             throw PatchError.io("Couldn't check whether \(url.lastPathComponent) is running, so nothing was changed. Quit it and any games or bottles it opened, then try again.")
@@ -98,16 +103,27 @@ struct CrossOverBundle: Sendable {
             // A bottle keeps its services for a few seconds after the last program quits. Ones
             // still there minutes later lost their wineserver and stay until they are quit.
             if running.allSatisfy({ $0.seconds > 120 }) {
-                throw PatchError.leftoverServices(app: name, pids: running.map(\.pid))
+                throw PatchError.leftoverServices(app: name)
             }
-            throw PatchError.io("A \(name) bottle is still closing in the background. Wait a few seconds, then try again.")
+            throw PatchError.stillRunning("A \(name) bottle is still closing in the background. Wait a few seconds, then try again.")
         }
         // Naming them matters: "quit CrossOver" is no help when what is holding the app is a
         // program left behind by a bottle.
         let names = Array(Set(programs.map(\.name))).sorted()
         let list = names.isEmpty ? "" : " Still running: " + names.prefix(4).joined(separator: ", ")
             + (names.count > 4 ? ", and \(names.count - 4) more." : ".")
-        throw PatchError.io("Quit \(name) and any games or bottles it opened, then try again.\(list)")
+        throw PatchError.stillRunning("Quit \(name) and any games or bottles it opened, then try again.\(list)")
+    }
+
+    /// Ends everything running from this CrossOver: each bottle the way CrossOver's own Quit does,
+    /// then CrossOver itself, then any program still holding files inside it. Blocks.
+    func quitEverything() {
+        for bottle in BottleEnv.runningBottles(startedFrom: url) { try? BottleEnv.quit(bottle) }
+        let apps = runningInstances()
+        apps.forEach { $0.terminate() }
+        let deadline = Date().addingTimeInterval(5)
+        while Date() < deadline, apps.contains(where: { kill($0.processIdentifier, 0) == 0 }) { Thread.sleep(forTimeInterval: 0.25) }
+        BottleEnv.end(apps.map(\.processIdentifier).filter { kill($0, 0) == 0 } + (BottleEnv.processesUsingApp(url) ?? []).map(\.pid))
     }
 
     /// Used when selecting a source and again immediately before patching. Never launches it.

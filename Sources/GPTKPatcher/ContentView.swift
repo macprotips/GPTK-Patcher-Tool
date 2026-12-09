@@ -6,6 +6,7 @@ struct ContentView: View {
     var loadsData = true
     @State private var contentHeight: CGFloat = 0
     @State private var showLog = false
+    @State private var confirmQuit = false
     @State private var showWhatChanges = false
     @State private var showSupportNotice = false
     @State private var windowTargeted = false
@@ -441,15 +442,23 @@ struct ContentView: View {
                 if failure.needsPermission {
                     Button("Open Privacy Settings", action: PatchEngine.openAppManagementSettings)
                 }
-                if failure.leftovers.isEmpty {
+                if !failure.canQuit {
                     Button("Try Again", action: engine.reset)
                         .keyboardShortcut(.defaultAction)
                         .buttonStyle(.borderedProminent)
+                } else if engine.isQuittingCrossOver {
+                    ProgressView().controlSize(.small)
+                    Text("Quitting…").foregroundStyle(.secondary)
                 } else {
                     Button("Try Again", action: engine.reset)
-                    Button("Quit Them and Patch") { engine.quitLeftovers(failure.leftovers) }
+                    Button("Quit All and Patch") { confirmQuit = true }
                         .keyboardShortcut(.defaultAction)
                         .buttonStyle(.borderedProminent)
+                        .confirmationDialog("Quit CrossOver and everything running from it?", isPresented: $confirmQuit) {
+                            Button("Quit All and Patch", role: .destructive, action: engine.quitCrossOverAndPatch)
+                        } message: {
+                            Text("Games and programs in its bottles are closed the way CrossOver closes them. Unsaved progress in them is lost.")
+                        }
                 }
             }
         }

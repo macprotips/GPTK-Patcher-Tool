@@ -311,13 +311,17 @@ enum BottleEnv {
             }
             if kill(pid, 0) == 0 { kill(pid, SIGKILL); _ = waitForExit(pid, seconds: 2) }
         }
-        var leftovers = clientPIDs(inPrefix: running.prefix) + launcherPIDs(forBottleNamed: running.prefix.lastPathComponent)
-        for pid in leftovers { kill(pid, SIGTERM) }
+        end(clientPIDs(inPrefix: running.prefix) + launcherPIDs(forBottleNamed: running.prefix.lastPathComponent))
+    }
+
+    /// Asks each process to stop, and ends any still there a few seconds later.
+    static func end(_ pids: [Int32]) {
+        pids.forEach { kill($0, SIGTERM) }
         let deadline = Date().addingTimeInterval(4)
-        while Date() < deadline, leftovers.contains(where: { kill($0, 0) == 0 }) { Thread.sleep(forTimeInterval: 0.25) }
-        leftovers = leftovers.filter { kill($0, 0) == 0 }
-        for pid in leftovers { kill(pid, SIGKILL) }
-        _ = leftovers.allSatisfy { waitForExit($0, seconds: 2) }
+        while Date() < deadline, pids.contains(where: { kill($0, 0) == 0 }) { Thread.sleep(forTimeInterval: 0.25) }
+        let left = pids.filter { kill($0, 0) == 0 }
+        left.forEach { kill($0, SIGKILL) }
+        _ = left.allSatisfy { waitForExit($0, seconds: 2) }
     }
 
     private static func waitForExit(_ pid: Int32, seconds: Double) -> Bool {
