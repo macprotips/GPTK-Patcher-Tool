@@ -194,7 +194,7 @@ struct ContentView: View {
             CrossOverSection(engine: engine, destination: destinationText, chooseFolder: chooseFolder)
             // Under the Mode switch that causes it.
             if engine.needsAppManagement {
-                Notice(.warning, "Turn on GPTK Patcher Tool under App Management so it can change \(engine.crossOverURL?.deletingPathExtension().lastPathComponent ?? "CrossOver").",
+                Notice(.warning, "Allow GPTK Patcher Tool in Privacy & Security > App Management so it can change \(engine.crossOverURL?.deletingPathExtension().lastPathComponent ?? "CrossOver").",
                        symbol: "lock.fill") {
                     Button("Open Privacy Settings", action: PatchEngine.openAppManagementSettings)
                 }

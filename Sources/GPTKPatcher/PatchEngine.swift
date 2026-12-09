@@ -1113,7 +1113,7 @@ final class PatchEngine {
         // In place, macOS's App Management setting is what refuses. A duplicate goes to a folder
         // the user picked, which is simply not writable.
         let denied = inPlace
-            ? Failure(title: title, message: "macOS did not let this app change files in \(folder). Turn on GPTK Patcher Tool under App Management in Privacy & Security, then try again.", needsPermission: true)
+            ? Failure(title: title, message: "macOS did not let this app change files in \(folder). Allow GPTK Patcher Tool in Privacy & Security > App Management, then try again.", needsPermission: true)
             : Failure(title: title, message: "\(folder) can't be written to. Choose another folder, then try again.")
         let nsError = error as NSError
         let posix = (nsError.userInfo[NSUnderlyingErrorKey] as? NSError).flatMap { $0.domain == NSPOSIXErrorDomain ? $0.code : nil }
