@@ -230,16 +230,16 @@ enum NotProton {
         return runners.contains { (try? Data(contentsOf: $0.appendingPathComponent(PatchedAppRegistry.receiptName))) != patch }
     }
 
-    /// Whether the D3DMetal games will run reads D3DM_MAX_FPS: NotProton's copy when it has one,
-    /// otherwise the app. D3DMetal 3 does not have it.
-    static func hasFrameCap(_ app: URL, runners: [URL]) -> Bool {
+    /// Whether the D3DMetal games will run reads a variable, such as D3DM_MAX_FPS: NotProton's
+    /// copy when it has one, otherwise the app. D3DMetal 3 reads neither the cap nor D3DM_MTL4.
+    static func reads(_ variable: String, app: URL, runners: [URL]) -> Bool {
         let root = runners.first ?? app.appendingPathComponent(sharedSupport)
-        return ["lib64", "lib"].contains { hasFrameCap(toolkit: root.appendingPathComponent("\($0)/apple_gptk")) }
+        return ["lib64", "lib"].contains { reads(variable, toolkit: root.appendingPathComponent("\($0)/apple_gptk")) }
     }
 
-    /// Whether the D3DMetal in a toolkit folder reads D3DM_MAX_FPS.
-    static func hasFrameCap(toolkit folder: URL) -> Bool {
+    /// Whether the D3DMetal in a toolkit folder reads a variable.
+    static func reads(_ variable: String, toolkit folder: URL) -> Bool {
         let binary = folder.appendingPathComponent("external/D3DMetal.framework/Versions/A/D3DMetal")
-        return (try? Data(contentsOf: binary, options: .mappedIfSafe))?.range(of: Data("D3DM_MAX_FPS".utf8)) != nil
+        return (try? Data(contentsOf: binary, options: .mappedIfSafe))?.range(of: Data(variable.utf8)) != nil
     }
 }

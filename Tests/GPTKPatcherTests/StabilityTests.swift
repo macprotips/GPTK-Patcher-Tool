@@ -1224,6 +1224,18 @@ extension StabilityTests {
         XCTAssertFalse(NotProton.isBehind(result, runners: NotProton.runners(for: result, in: runners)))
     }
 
+    /// Metal 4 sits beside the cap in the variables, and Default takes it out again.
+    func testMetal4IsSetBesideTheFrameCap() throws {
+        let both = Metal4Option.apply(.off, to: FrameCap.apply(60, to: "+r_renderapi 1"))
+        XCTAssertEqual(both, "D3DM_MTL4=0 D3DM_MAX_FPS=60 %command% +r_renderapi 1")
+        XCTAssertEqual(Metal4Option.current(in: both), .off)
+        XCTAssertEqual(FrameCap.current(in: both), 60)
+        XCTAssertEqual(Metal4Option.current(in: Metal4Option.apply(.on, to: both)), .on)
+        XCTAssertEqual(Metal4Option.apply(.automatic, to: both), "D3DM_MAX_FPS=60 %command% +r_renderapi 1")
+        XCTAssertEqual(Metal4Option.current(in: "%command%"), .automatic)
+        XCTAssertEqual(Metal4Option.current(in: "NOTPROTON_ENV_D3DM_MTL4=0 %command%"), .automatic, "only the name NotProton forwards")
+    }
+
     func testAFrameCapIsAddedChangedAndRemoved() throws {
         XCTAssertEqual(FrameCap.apply(60, to: ""), "D3DM_MAX_FPS=60 %command%")
         XCTAssertEqual(FrameCap.apply(60, to: "+r_renderapi 1"), "D3DM_MAX_FPS=60 %command% +r_renderapi 1")
@@ -1305,13 +1317,15 @@ extension StabilityTests {
     func testTheFrameCapIsReadFromTheD3DMetalNotProtonRuns() throws {
         let binary = "apple_gptk/external/D3DMetal.framework/Versions/A/D3DMetal"
         let app = root.appendingPathComponent("CrossOver.app")
-        _ = try write("... D3DM_MAX_FPS ...", "CrossOver.app/Contents/SharedSupport/CrossOver/lib64/" + binary)
+        _ = try write("... D3DM_MAX_FPS ... D3DM_MTL4 ...", "CrossOver.app/Contents/SharedSupport/CrossOver/lib64/" + binary)
         _ = try write("loader", "CrossOver.app/Contents/SharedSupport/CrossOver/lib/wine/x86_64-unix/wine")
         let runners = root.appendingPathComponent("runners")
-        XCTAssertTrue(NotProton.hasFrameCap(app, runners: NotProton.runners(for: app, in: runners)), "no copy yet, so the app's own")
+        XCTAssertTrue(NotProton.reads("D3DM_MAX_FPS", app: app, runners: NotProton.runners(for: app, in: runners)), "no copy yet, so the app's own")
+        XCTAssertTrue(NotProton.reads(Metal4Option.variable, app: app, runners: NotProton.runners(for: app, in: runners)))
         _ = try runner("26.2")
         _ = try write("old", "runners/crossover-26.2/CrossOver/lib64/" + binary)
-        XCTAssertFalse(NotProton.hasFrameCap(app, runners: NotProton.runners(for: app, in: runners)), "NotProton's copy is what games run")
+        XCTAssertFalse(NotProton.reads("D3DM_MAX_FPS", app: app, runners: NotProton.runners(for: app, in: runners)), "NotProton's copy is what games run")
+        XCTAssertFalse(NotProton.reads(Metal4Option.variable, app: app, runners: NotProton.runners(for: app, in: runners)))
     }
 
     func testTheInstalledDXMTVersionIsReadFromItsTag() throws {

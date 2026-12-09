@@ -61,6 +61,20 @@ enum LaunchOptions {
     }
 }
 
+/// D3DMetal's Metal 4 switch as a launch option. NotProton hands D3DM_ variables to the game.
+enum Metal4Option {
+    static let variable = "D3DM_MTL4"
+
+    static func current(in options: String) -> Metal4Mode {
+        Metal4Mode.from(stored: LaunchOptions.value(of: variable, in: options))
+    }
+
+    /// The options with the switch set, or removed for Default.
+    static func apply(_ mode: Metal4Mode, to options: String) -> String {
+        LaunchOptions.setting(variable, to: mode.storedValue, in: options)
+    }
+}
+
 /// D3DMetal's frame rate cap as a launch option.
 enum FrameCap {
     private static let variable = "D3DM_MAX_FPS"

@@ -1,32 +1,37 @@
 import SwiftUI
 
-/// Opens the frame rate cap. It only changes a game's launch options, so it is offered before
-/// a patch and after one alike.
-struct FrameCapButton: View {
+/// Opens a game's D3DMetal options. They only change its launch options, so they are offered
+/// before a patch and after one alike.
+struct D3DMetalOptionsButton: View {
     @Bindable var engine: PatchEngine
     @State private var shown = false
 
     var body: some View {
-        Button("D3DMetal Frame Rate Cap…") { shown.toggle() }
-            .popover(isPresented: $shown, arrowEdge: .top) { FrameCapPopover(engine: engine) }
-            .help("Cap a game's frame rate on D3DMetal")
+        Button("D3DMetal Options…") { shown.toggle() }
+            .popover(isPresented: $shown, arrowEdge: .top) { D3DMetalOptionsPopover(engine: engine) }
+            .help("Set a game's D3DMetal frame rate cap and Metal 4")
     }
 }
 
-/// Caps one game's frame rate on D3DMetal through its Steam launch options. NotProton's panel
-/// in Steam already has the cap for DXMT.
-struct FrameCapPopover: View {
+/// One game's D3DMetal frame rate cap and Metal 4 switch, in its Steam launch options.
+/// NotProton passes D3DM_ variables to the game; its panel in Steam has the cap for DXMT.
+struct D3DMetalOptionsPopover: View {
     @Bindable var engine: PatchEngine
     @State private var gameID = ""
-    @State private var fps = 60
+    @State private var fps = 0
+    @State private var metal4 = Metal4Mode.automatic
     @State private var confirmRestart = false
 
     private var game: Steam.Game? { engine.steamGames.first { $0.id == gameID } }
-    private var current: Int { engine.frameCaps[gameID] ?? 0 }
+    private var currentFPS: Int { engine.frameCaps[gameID] ?? 0 }
+    private var currentMetal4: Metal4Mode { engine.metal4Modes[gameID] ?? .automatic }
+    private var capUsable: Bool { engine.frameCapSupported || engine.frameCapAfterPatch }
+    private var metal4Usable: Bool { engine.metal4Supported || engine.metal4AfterPatch }
+    private var changed: Bool { fps != currentFPS || metal4 != currentMetal4 }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("D3DMetal Frame Rate Cap")
+            Text("D3DMetal Options")
                 .font(.headline)
                 .padding(.bottom, 16)
 
@@ -41,53 +46,69 @@ struct FrameCapPopover: View {
                 }
                 GridRow {
                     Text("Frame rate:")
-                    HStack(spacing: 8) {
-                        Picker("Frame rate", selection: $fps) {
-                            Text("No cap").tag(0)
-                            Divider()
-                            ForEach(FrameCap.choices(including: current), id: \.self) { Text("\($0) fps").tag($0) }
-                        }
-                        .fixedSize()
-                        Spacer(minLength: 8)
-                        if engine.launchOptionsBusy { ProgressView().controlSize(.small) }
-                        Button("Apply") {
-                            if Steam.running.isEmpty { apply() } else { confirmRestart = true }
-                        }
-                        .keyboardShortcut(.defaultAction)
-                        .disabled(game == nil || fps == current || engine.launchOptionsBusy || !(engine.frameCapSupported || engine.frameCapAfterPatch))
+                    Picker("Frame rate", selection: $fps) {
+                        Text("No cap").tag(0)
+                        Divider()
+                        ForEach(FrameCap.choices(including: currentFPS), id: \.self) { Text("\($0) fps").tag($0) }
                     }
+                    .fixedSize()
+                    .disabled(game == nil || !capUsable)
+                }
+                GridRow {
+                    Text("Metal 4:")
+                    Picker("Metal 4", selection: $metal4) {
+                        ForEach(Metal4Mode.allCases) { Text($0.title).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .fixedSize()
+                    .disabled(game == nil || !metal4Usable)
                 }
             }
             .labelsHidden()
 
             Text(note)
                 .font(.caption)
-                .foregroundStyle(engine.launchOptionsError == nil && (engine.frameCapSupported || engine.frameCapAfterPatch)
+                .foregroundStyle(engine.launchOptionsError == nil && (capUsable || metal4Usable)
                                  ? AnyShapeStyle(.secondary) : AnyShapeStyle(.orange))
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 16)
+
+            HStack(spacing: 8) {
+                Spacer()
+                if engine.launchOptionsBusy { ProgressView().controlSize(.small) }
+                Button("Apply") {
+                    if Steam.running.isEmpty { apply() } else { confirmRestart = true }
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(game == nil || !changed || engine.launchOptionsBusy)
+            }
+            .padding(.top, 16)
         }
         .padding(20)
-        .frame(width: 360)
+        .frame(width: 380)
         .onAppear(perform: engine.refreshSteam)
-        .onChange(of: gameID) { fps = current > 0 ? current : 60 }
+        .onChange(of: gameID) {
+            fps = currentFPS
+            metal4 = currentMetal4
+        }
         .steamRestartConfirmation(isPresented: $confirmRestart, button: "Restart Steam and Apply", action: apply)
     }
 
     private var note: String {
-        if !engine.frameCapSupported, engine.frameCapAfterPatch, let toolkit = engine.selectedToolkit {
-            return engine.launchOptionsError ?? engine.launchOptionsMessage
-                ?? "Takes effect once you patch NotProton with \(toolkit.displayName)."
+        if let error = engine.launchOptionsError { return error }
+        if let message = engine.launchOptionsMessage { return message }
+        if !capUsable, !metal4Usable {
+            return "NotProton's D3DMetal is too old for these. Patch with Game Porting Toolkit 4.0 or later."
         }
-        if !engine.frameCapSupported {
-            return "NotProton's D3DMetal is too old for this cap. Patch with Game Porting Toolkit 4.0 or later."
+        let laterOnly = (!engine.frameCapSupported && engine.frameCapAfterPatch) || (!engine.metal4Supported && engine.metal4AfterPatch)
+        if laterOnly, let toolkit = engine.selectedToolkit {
+            return "Takes effect once you patch NotProton with \(toolkit.displayName)."
         }
-        return engine.launchOptionsError ?? engine.launchOptionsMessage
-            ?? "Goes in the game's Steam launch options. DXMT has its own cap in NotProton."
+        return "Goes in the game's Steam launch options. Metal 4 Default lets the toolkit decide. DXMT has its own cap in NotProton."
     }
 
     private func apply() {
-        if let game { engine.setFrameCap(fps, for: game) }
+        if let game { engine.setD3DMetalOptions(fps: capUsable ? fps : currentFPS, metal4: metal4Usable ? metal4 : currentMetal4, for: game) }
     }
 }
 

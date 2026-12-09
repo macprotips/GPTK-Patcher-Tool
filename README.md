@@ -70,9 +70,9 @@ Set up a CrossOver in NotProton first, then choose **NotProton** when the app op
 NotProton uses is selected for you. Pick the versions and click **Patch NotProton**. NotProton's
 copy of CrossOver is updated as well, so there is no need to reinstall it there.
 
-A MoltenVK build also sets up the launch options its games need, and **D3DMetal Frame Rate Cap**
-caps a game running on D3DMetal (toolkit 4.0 or later). Both edit Steam's launch options, so Steam
-restarts to save them. If Steam is open, you can paste the MoltenVK options in yourself instead.
+A MoltenVK build also sets up the launch options its games need, and **D3DMetal Options** sets a
+game's frame rate cap and Metal 4 on D3DMetal (toolkit 4.0 or later). Both edit Steam's launch
+options, so Steam restarts to save them. If Steam is open, you can paste the MoltenVK options in yourself instead.
 The DXMT cap is in NotProton's panel in Steam.
 
 Patching can break games. Don't report those problems to the NotProton developers. To reset, use

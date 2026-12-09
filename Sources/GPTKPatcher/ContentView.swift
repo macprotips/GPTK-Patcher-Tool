@@ -251,7 +251,7 @@ struct ContentView: View {
             whatChangesLink
             Spacer()
             if engine.offersKosmicKrisp { KosmicKrispButton(engine: engine) }
-            if engine.forNotProton { FrameCapButton(engine: engine) }
+            if engine.forNotProton { D3DMetalOptionsButton(engine: engine) }
             Button(engine.forNotProton ? "Patch NotProton" : "Patch CrossOver", action: engine.patch)
                 .keyboardShortcut(.defaultAction)
                 .buttonStyle(.borderedProminent)
@@ -384,7 +384,7 @@ struct ContentView: View {
                 Button("Details…") { showLog = true }
                 Spacer()
                 if engine.offersKosmicKrisp { KosmicKrispButton(engine: engine) }
-                if engine.forNotProton { FrameCapButton(engine: engine) }
+                if engine.forNotProton { D3DMetalOptionsButton(engine: engine) }
                 if engine.notProtonUpdating {
                     ProgressView().controlSize(.small)
                 } else if engine.notProtonIsBehind {

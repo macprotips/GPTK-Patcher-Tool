@@ -52,7 +52,8 @@ final class PatchEngine {
         set {
             guard newValue != toolkitSelection else { return }
             toolkitSelection = newValue
-            frameCapAfterPatch = newValue.map { NotProton.hasFrameCap(toolkit: $0.lib) } == true
+            frameCapAfterPatch = newValue.map { NotProton.reads("D3DM_MAX_FPS", toolkit: $0.lib) } == true
+            metal4AfterPatch = newValue.map { NotProton.reads(Metal4Option.variable, toolkit: $0.lib) } == true
         }
     }
     var importingImage: URL?
@@ -272,13 +273,14 @@ final class PatchEngine {
         notProtonCrossOvers = forNotProton ? NotProton.linkedApps() : []
         refreshAppManagement()
         guard forNotProton, let app = crossOver?.url else {
-            (notProtonIsBehind, frameCapSupported) = (false, true)
+            (notProtonIsBehind, frameCapSupported, metal4Supported) = (false, true, true)
             if forNotProton { refreshSteam() }
             return
         }
         let runners = NotProton.runners(for: app)
         notProtonIsBehind = NotProton.isBehind(app, runners: runners)
-        frameCapSupported = NotProton.hasFrameCap(app, runners: runners)
+        frameCapSupported = NotProton.reads("D3DM_MAX_FPS", app: app, runners: runners)
+        metal4Supported = NotProton.reads(Metal4Option.variable, app: app, runners: runners)
         refreshSteam()
     }
 
@@ -349,14 +351,18 @@ final class PatchEngine {
 
     // MARK: Steam launch options
 
-    /// Installed Steam games, and the D3DMetal cap in each one's launch options.
+    /// Installed Steam games, and the D3DMetal options in each one's launch options.
     var steamGames: [Steam.Game] = []
     var steamLaunchOptions: [String: String] = [:]
     var frameCaps: [String: Int] = [:]
+    var metal4Modes: [String: Metal4Mode] = [:]
     /// False when the D3DMetal that NotProton's games run is too old to have the cap.
     var frameCapSupported = true
     /// The toolkit chosen for the next patch has the cap, so a cap set now works once it is in.
     var frameCapAfterPatch = false
+    /// The same two for the Metal 4 switch.
+    var metal4Supported = true
+    var metal4AfterPatch = false
 
     /// The state of the last launch option change, shown beside the control that made it.
     var launchOptionsBusy = false
@@ -367,12 +373,13 @@ final class PatchEngine {
         steamGames = Steam.games()
         steamLaunchOptions = Steam.launchOptions(for: steamGames)
         frameCaps = steamLaunchOptions.mapValues(FrameCap.current(in:))
+        metal4Modes = steamLaunchOptions.mapValues(Metal4Option.current(in:))
     }
 
-    func setFrameCap(_ fps: Int, for game: Steam.Game) {
-        editLaunchOptions([(game.id, { FrameCap.apply(fps, to: $0) })],
-                          done: fps > 0 ? "\(game.name) is capped at \(fps) fps on D3DMetal."
-                                        : "\(game.name) has no D3DMetal cap.")
+    /// Writes a game's D3DMetal cap and Metal 4 switch in one Steam edit.
+    func setD3DMetalOptions(fps: Int, metal4: Metal4Mode, for game: Steam.Game) {
+        editLaunchOptions([(game.id, { Metal4Option.apply(metal4, to: FrameCap.apply(fps, to: $0)) })],
+                          done: "Saved for \(game.name).")
     }
 
     /// The launch option the switch reads, as NotProton passes it on.

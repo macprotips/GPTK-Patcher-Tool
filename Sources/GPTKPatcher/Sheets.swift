@@ -28,7 +28,7 @@ struct WhatChangesPopover: View {
         bullet("Adds KosmicKrisp beside MoltenVK when you choose it. Games use it once KosmicKrisp… turns it on for them.")
         bullet("Adds the nvngx.dll DLSS games look for. Turn DLSS on per game in NotProton's panel in Steam.")
         bullet("Copies those files into NotProton's copy of CrossOver, leaving the changes NotProton made there alone.")
-        bullet("D3DMetal Frame Rate Cap adds the cap to a game's Steam launch options. Steam restarts to save it.")
+        bullet("D3DMetal Options sets a game's frame rate cap and Metal 4 in its Steam launch options. Steam restarts to save them.")
         bullet("If a patch breaks games, use Remove Everything in NotProton, then set it up again.")
         bullet("D3DMetal runs on NotProton's Rosetta tool. Its FEX tool turns it off.")
     }
