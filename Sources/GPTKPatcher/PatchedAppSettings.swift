@@ -49,7 +49,7 @@ struct PatchedAppSettings: View {
                 VStack(alignment: .leading, spacing: 0) {
             // Header
             VStack(alignment: .leading, spacing: 2) {
-                Text(app.name).font(.headline)
+                Text(app.url.deletingPathExtension().lastPathComponent).font(.headline)
                 Text(app.carries).font(.caption).foregroundStyle(.secondary)
             }
             .padding(.bottom, 20)
@@ -57,10 +57,10 @@ struct PatchedAppSettings: View {
             // Target
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
-                    Text("Apply to")
+                    Text("Settings for")
                     Spacer()
-                    Picker("Apply to", selection: $scope) {
-                        Text("App Defaults").tag(Scope.allBottles)
+                    Picker("Settings for", selection: $scope) {
+                        Text("All Bottles").tag(Scope.allBottles)
                         if !bottles.isEmpty { Divider() }
                         ForEach(bottles) { bottle in
                             Text(bottle.name).tag(Scope.bottle(bottle))
@@ -71,15 +71,15 @@ struct PatchedAppSettings: View {
                     .disabled(busy)
                 }
                 Text(scope == .allBottles
-                     ? "Defaults for bottles launched with this copy. Per-bottle settings take priority."
-                     : "Only this bottle, with any CrossOver. Unset values inherit this app's defaults.")
+                     ? "Every bottle opened with this CrossOver, unless the bottle has its own settings."
+                     : "Only this bottle. Anything you don't change here follows All Bottles.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 if scope == .allBottles, !overrides.isEmpty {
-                    Text("Overridden by " + overrides.prefix(3).joined(separator: "; ")
+                    Text("These bottles have their own settings: " + overrides.prefix(3).joined(separator: "; ")
                          + (overrides.count > 3 ? "; and \(overrides.count - 3) more" : "")
-                         + ". Choose a bottle to change or reset its overrides.")
+                         + ". Choose one above to change it.")
                         .font(.caption)
                         .foregroundStyle(.orange)
                         .fixedSize(horizontal: false, vertical: true)
@@ -93,7 +93,7 @@ struct PatchedAppSettings: View {
                 HStack(spacing: 8) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Frame Rate Cap")
-                        Text("D3DMetal and DXMT games. DXMT needs a factor of the display's refresh rate, such as 30 or 60.")
+                        Text("Limits the frame rate in D3DMetal and DXMT games. For DXMT, use a number that divides evenly into your display's refresh rate, like 30 or 60.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -114,12 +114,18 @@ struct PatchedAppSettings: View {
                 .frame(minHeight: 24)
 
                 HStack(spacing: 8) {
-                    Text("Metal Performance HUD")
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Metal Performance HUD")
+                        Text("Shows the frame rate and GPU use on top of games.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                     Spacer()
                     Toggle("", isOn: $values.hud).toggleStyle(.switch).controlSize(.small).labelsHidden()
                         .accessibilityLabel("Metal Performance HUD")
                 }
-                .frame(height: 24)
+                .frame(minHeight: 24)
 
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
@@ -133,7 +139,7 @@ struct PatchedAppSettings: View {
                         .frame(width: 190)
                     }
                     .frame(height: 24)
-                    Text(scope.bottle == nil ? Metal4Mode.defaultDescription : "Default inherits this CrossOver's Metal 4 setting. On and Off override it for this bottle.")
+                    Text(scope.bottle == nil ? Metal4Mode.defaultDescription : "Default follows All Bottles.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -183,7 +189,8 @@ struct PatchedAppSettings: View {
                 }
                 Spacer()
                 if scope.bottle != nil {
-                    Button("Use App Defaults") { apply(reset: true) }
+                    Button("Reset This Bottle") { apply(reset: true) }
+                        .help("Remove this bottle's own settings so it follows All Bottles")
                         .disabled(busy)
                 }
                 Button("Apply") { apply() }
@@ -204,16 +211,16 @@ struct PatchedAppSettings: View {
             Button("Quit", role: .destructive, action: quitBottle)
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Any game or program running in it will close, and unsaved progress may be lost.")
+            Text("Unsaved progress in its games is lost.")
         }
         .alert(applyQuitTitle, isPresented: $promptQuitToApply) {
-            Button("Quit Bottle and Apply", role: .destructive) {
+            Button("Quit and Apply", role: .destructive) {
                 applyAfterQuit = true
                 quitBottle()
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("The bottle has to quit for the new settings to take effect. Unsaved progress may be lost.")
+            Text("Quit it to apply the changes. Unsaved progress in its games is lost.")
         }
     }
 
@@ -221,20 +228,23 @@ struct PatchedAppSettings: View {
 
     private func runningNotice(_ running: BottleEnv.RunningBottle) -> some View {
         HStack(alignment: .center, spacing: 10) {
-            Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.orange)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(runningTitle(running))
-                    .font(.callout.weight(.medium))
-                Text(running.isStale
-                     ? "It was started by a CrossOver that has since been moved or renamed, so programs hang waiting on it. Quit it."
-                     : "Programs still running keep the settings they launched with. Quit the bottle for changes to take effect.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.orange)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(runningTitle(running))
+                        .font(.callout.weight(.medium))
+                    Text(running.isStale
+                         ? "It was started by a CrossOver that was moved or renamed, and won't work until it's quit."
+                         : "Changes apply the next time it starts. Quit it to apply them now.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
-            Spacer(minLength: 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
             Button(quitting ? "Quitting…" : "Quit Bottle") { confirmQuit = true }
                 .controlSize(.small)
+                .fixedSize()
                 .disabled(busy)
         }
         .padding(.horizontal, 12)
@@ -244,15 +254,15 @@ struct PatchedAppSettings: View {
     }
 
     private func runningTitle(_ running: BottleEnv.RunningBottle) -> String {
-        let subject = scope.bottle == nil ? "A bottle" : "This bottle"
-        if running.isStale { return "\(subject)'s session is stale" }
-        if running.serverPID == nil { return "\(subject) still has \(running.clientPIDs.count) program\(running.clientPIDs.count == 1 ? "" : "s") running" }
-        return "\(subject) is still running"
+        let subject = "“\(running.prefix.lastPathComponent)”"
+        if running.isStale { return "\(subject) is stuck" }
+        if running.serverPID == nil { return "\(subject) still has \(running.clientPIDs.count) program\(running.clientPIDs.count == 1 ? "" : "s") open" }
+        return "\(subject) is running"
     }
 
     private var quitTitle: String {
         if let bottle = scope.bottle { return "Quit everything running in the “\(bottle.name)” bottle?" }
-        return "Quit the running bottle?"
+        return "Quit “\(running?.prefix.lastPathComponent ?? "the bottle")”?"
     }
 
     private var applyQuitTitle: String {

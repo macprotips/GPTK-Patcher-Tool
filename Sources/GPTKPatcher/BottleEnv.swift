@@ -365,7 +365,7 @@ enum Metal4Mode: String, CaseIterable, Identifiable {
 
     /// The default is chosen by the installed toolkit, not by this UI.
     static var defaultDescription: String {
-        "Default lets the installed toolkit choose. On and Off explicitly request a mode; availability depends on the toolkit and macOS version."
+        "Default lets the toolkit decide. On and Off only work where the toolkit and macOS support Metal 4."
     }
 }
 

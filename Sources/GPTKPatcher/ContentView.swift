@@ -413,7 +413,7 @@ struct ContentView: View {
         guard engine.forNotProton else {
             return engine.mode == .copy
                 ? "Open it like any other app. Your original CrossOver was not changed."
-                : "The originals are kept inside the app, ending in .stock."
+                : "The original files are kept inside CrossOver."
         }
         if engine.notProtonUpdating { return "Updating NotProton's copy…" }
         if engine.notProtonIsBehind {

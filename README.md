@@ -35,7 +35,7 @@ Originals are kept beside the replacements as `.stock`, and a failed or cancelle
 ## Settings
 
 Patched copies appear under **Already Patched Versions**. The gear sets the frame rate cap, the
-Metal Performance HUD and Metal 4, for the whole app or for one bottle. A bottle's own setting wins.
+Metal Performance HUD and Metal 4, for all bottles or for one bottle. A bottle's own setting wins.
 Quit that CrossOver first. If macOS ever calls a patched copy damaged, right-click it and choose
 **Repair Launch**.
 
