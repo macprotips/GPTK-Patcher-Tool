@@ -96,6 +96,10 @@ private struct ChoiceTileStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .modifier(BoxChrome(targeted: hovering || configuration.isPressed, cornerRadius: 12))
+            // Sinks a little while held, like a pressed button.
+            .scaleEffect(configuration.isPressed ? 0.97 : 1)
+            .brightness(configuration.isPressed ? -0.03 : 0)
+            .animation(.spring(response: 0.25, dampingFraction: 0.7), value: configuration.isPressed)
             .onHover { hovering = $0 }
     }
 }
