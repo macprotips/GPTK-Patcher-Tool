@@ -1,55 +1,27 @@
 import SwiftUI
 import AppKit
 
-/// Draws the app icon: the letters GPTK over a download arrow, for "get the toolkit in".
-/// Rendered on Apple's 1024pt icon grid, where the shape occupies the middle 824pt.
+/// Draws the app icon from scripts/icon-source.png: the artwork clipped to Apple's icon shape,
+/// which occupies the middle 824pt of the 1024pt grid.
 private struct IconView: View {
-    private let canvas: CGFloat = 1024
+    let art: NSImage
     private let plate: CGFloat = 824
-    private let stroke: CGFloat = 42
 
     var body: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: plate * 0.2247, style: .continuous)
-                .fill(Color(red: 0.13, green: 0.13, blue: 0.145))
-                .frame(width: plate, height: plate)
-
-            VStack(spacing: 40) {
-                Text("GPTK")
-                    .font(.system(size: 236, weight: .bold, design: .rounded))
-                    .kerning(-8)
-                    .foregroundStyle(.white)
-                arrow
-            }
-            .offset(y: -6)
-        }
-        .frame(width: canvas, height: canvas)
-    }
-
-    /// Shaft and head in one stroked path, with the line it lands on beneath.
-    private var arrow: some View {
-        VStack(spacing: 30) {
-            Path { p in
-                p.move(to: CGPoint(x: 105, y: 0))
-                p.addLine(to: CGPoint(x: 105, y: 150))
-                p.move(to: CGPoint(x: 20, y: 74))
-                p.addLine(to: CGPoint(x: 105, y: 159))
-                p.addLine(to: CGPoint(x: 190, y: 74))
-            }
-            .stroke(style: StrokeStyle(lineWidth: stroke, lineCap: .round, lineJoin: .round))
-            .foregroundStyle(.white)
-            .frame(width: 210, height: 180)
-
-            Capsule()
-                .fill(.white)
-                .frame(width: 300, height: stroke)
-        }
+        // Drawn slightly larger than the plate so the source's own rounded edge is cut away.
+        Image(nsImage: art)
+            .resizable()
+            .interpolation(.high)
+            .frame(width: plate * 1.03, height: plate * 1.03)
+            .frame(width: plate, height: plate)
+            .clipShape(RoundedRectangle(cornerRadius: plate * 0.2247, style: .continuous))
+            .frame(width: 1024, height: 1024)
     }
 }
 
 @MainActor
-private func writePNG(size: CGFloat, to url: URL) throws {
-    let renderer = ImageRenderer(content: IconView())
+private func writePNG(_ art: NSImage, size: CGFloat, to url: URL) throws {
+    let renderer = ImageRenderer(content: IconView(art: art))
     renderer.scale = size / 1024
     guard let cg = renderer.cgImage else { throw Failure("could not render \(Int(size))px") }
     let rep = NSBitmapImageRep(cgImage: cg)
@@ -74,10 +46,12 @@ struct IconGen {
         try? FileManager.default.removeItem(at: out)
         try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
 
+        let source = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("icon-source.png")
+        guard let art = NSImage(contentsOf: source) else { throw Failure("could not read \(source.path)") }
         // The set macOS expects: each point size at 1x and 2x.
         for points in [16, 32, 128, 256, 512] {
-            try writePNG(size: CGFloat(points), to: out.appendingPathComponent("icon_\(points)x\(points).png"))
-            try writePNG(size: CGFloat(points * 2), to: out.appendingPathComponent("icon_\(points)x\(points)@2x.png"))
+            try writePNG(art, size: CGFloat(points), to: out.appendingPathComponent("icon_\(points)x\(points).png"))
+            try writePNG(art, size: CGFloat(points * 2), to: out.appendingPathComponent("icon_\(points)x\(points)@2x.png"))
         }
         print(out.path)
     }
