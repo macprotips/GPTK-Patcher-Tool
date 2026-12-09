@@ -202,7 +202,7 @@ struct ContentView: View {
             }
 
             VStack(alignment: .leading, spacing: 8) {
-                SectionLabel("Components")
+                SectionLabel("Graphics Layers")
                 ComponentList(engine: engine)
             }
             .padding(.top, 24)
