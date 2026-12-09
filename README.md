@@ -1,7 +1,7 @@
 # GPTK Patcher Tool
 
-Swaps the Game Porting Toolkit, DXMT, DXVK and MoltenVK inside CrossOver for newer builds, adds
-KosmicKrisp, and routes DLSS to MetalFX.
+Swaps the Game Porting Toolkit, DXMT, DXVK and MoltenVK inside CrossOver and NotProton for newer
+builds, adds KosmicKrisp, and routes DLSS to MetalFX.
 
 **[Download](https://github.com/macprotips/GPTK-Patcher-Tool/releases/latest)** (signed and
 notarized). DXMT, DXVK and Vulkan support is beta.
@@ -19,8 +19,8 @@ notarized). DXMT, DXVK and Vulkan support is beta.
 
 ## Patching
 
-1. Quit CrossOver and any running bottles. Choose **CrossOver** when the app asks what you are
-   patching.
+1. Choose **CrossOver** when the app asks what you are patching. If CrossOver or a game is still
+   running when you patch in place, the app offers to quit them.
 2. The CrossOver in Applications is chosen for you. Drop a different `CrossOver.app`, and the
    toolkit `.dmg`, anywhere in the window or on the Dock icon. A `.zip` is unpacked for you.
 3. Optional: add a DXMT, DXVK or Vulkan build. Anything left on *Unchanged* is not touched.
