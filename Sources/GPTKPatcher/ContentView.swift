@@ -112,7 +112,7 @@ struct ContentView: View {
             Spacer(minLength: 16)
             // What is being patched, and the way back to choosing it.
             if isChoosing {
-                Button(engine.forNotProton ? "NotProton" : "CrossOver") { engine.destination = nil }
+                Button(engine.forNotProton ? "Patching NotProton" : "Patching CrossOver") { engine.destination = nil }
                     .buttonStyle(.link)
                     .disabled(engine.isBusy)
                     .help("Choose between CrossOver and NotProton")
