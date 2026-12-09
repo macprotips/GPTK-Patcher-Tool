@@ -146,7 +146,7 @@ struct ContentView: View {
     }
 
     private var hasNotices: Bool {
-        return engine.needsAppManagement || (engine.forNotProton && (engine.notProtonIsBehind || engine.notProtonUpdating))
+        return (engine.forNotProton && (engine.notProtonIsBehind || engine.notProtonUpdating))
             || engine.crossOverInstructions != nil || engine.isImporting || engine.phase == .cancelled
             || engine.unpacking != nil || engine.unpackError != nil
     }
@@ -166,12 +166,6 @@ struct ContentView: View {
             if engine.phase == .cancelled {
                 Notice(.info, "Patch cancelled. Nothing was changed.", symbol: "xmark.circle.fill") {
                     Button("Details…") { showLog = true }
-                }
-            }
-            if engine.needsAppManagement {
-                Notice(.warning, "Turn on GPTK Patcher Tool under App Management before patching, so it can change \(engine.crossOverURL?.deletingPathExtension().lastPathComponent ?? "CrossOver").",
-                       symbol: "lock.fill") {
-                    Button("Open Privacy Settings", action: PatchEngine.openAppManagementSettings)
                 }
             }
             if engine.forNotProton, engine.notProtonUpdating {
@@ -198,6 +192,14 @@ struct ContentView: View {
     private var form: some View {
         VStack(alignment: .leading, spacing: 0) {
             CrossOverSection(engine: engine, destination: destinationText, chooseFolder: chooseFolder)
+            // Under the Mode switch that causes it.
+            if engine.needsAppManagement {
+                Notice(.warning, "Turn on GPTK Patcher Tool under App Management so it can change \(engine.crossOverURL?.deletingPathExtension().lastPathComponent ?? "CrossOver").",
+                       symbol: "lock.fill") {
+                    Button("Open Privacy Settings", action: PatchEngine.openAppManagementSettings)
+                }
+                .padding(.top, 12)
+            }
 
             VStack(alignment: .leading, spacing: 8) {
                 SectionLabel("Components")
