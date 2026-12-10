@@ -40,9 +40,8 @@ struct WhatChangesPopover: View {
         bullet("Replaces D3DMetal with the toolkit's, keeping the original.")
         bullet("Adds the file DLSS games look for, and routes DLSS to MetalFX in every bottle.")
         bullet("Replaces MoltenVK, DXMT or DXVK when you choose a build, keeping the original. MoltenVK games get the settings they need.")
-        bullet("Or adds KosmicKrisp, which every Vulkan and DXVK game then uses. Choosing MoltenVK again takes it out.")
+        bullet("Adds KosmicKrisp instead of MoltenVK when you choose it. Every Vulkan and DXVK game then uses it, and choosing MoltenVK again takes it out.")
         bullet("Signs the patched app so macOS opens it.")
-        bullet("Keeps every toolkit and build you add, so you can switch later.")
     }
 
     private func bullet(_ text: String) -> some View {
