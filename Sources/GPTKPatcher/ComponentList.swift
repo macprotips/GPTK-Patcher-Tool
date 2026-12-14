@@ -215,7 +215,7 @@ struct DXVKRow: View {
     private var dxvkScope: String? {
         guard let build = engine.selectedDXVK, engine.crossOver?.hasARM64Wine == true,
               !FileManager.default.isDirectory(build.path.appendingPathComponent("aarch64-windows")) else { return nil }
-        return "This DXVK build targets Intel bottles. ARM64 bottles may use WineD3D instead."
+        return "Intel bottles get this DXVK build. ARM64 bottles use Wine's own graphics, as they do without patching."
     }
 
     var body: some View {

@@ -79,6 +79,10 @@ KosmicKrisp is LunarG's Vulkan driver for Apple Silicon and needs macOS 26 or la
 The app tests each build on your GPU when you add it, and tells you if a DXVK and KosmicKrisp pair
 won't work together.
 
+In CrossOver Preview's ARM64 bottles, swapped DXMT and DXVK builds aren't used: those bottles keep
+CrossOver's own DXMT, and use Wine's own graphics instead of DXVK. KosmicKrisp works with
+CrossOver 26.3, not Preview.
+
 Choose KosmicKrisp in the Vulkan menu. In a patched CrossOver every game then uses it, and
 choosing a MoltenVK build takes it out again. Under NotProton, MoltenVK stays the default and
 **KosmicKrisp…** turns KosmicKrisp on for one game at a time, in its Steam launch options.
