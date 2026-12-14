@@ -1758,7 +1758,17 @@ XCTAssertLessThan(size.height, 840, "\(name) exceeds a typical laptop display he
         let before = try Data(contentsOf: app.globalConfig)
         let job = request(app, kit, graphics: GraphicsSettings())
         let result = try PatchJob(request: job, log: { print($0) }).run()
-        XCTAssertEqual(try Data(contentsOf: CrossOverBundle(url: result).globalConfig), before)
+        // Only the DLSS lines an earlier version of this app forced on may have gone.
+        func withoutForcedDLSS(_ text: String) -> [String] {
+            text.components(separatedBy: .newlines).filter { line in !AppSettings.legacyDLSSKeys.contains { line.contains("\"\($0)\"") } }
+        }
+        let resultConf = try CrossOverBundle(url: result).globalConfig
+        XCTAssertEqual(withoutForcedDLSS(try String(contentsOf: resultConf, encoding: .utf8)),
+                       withoutForcedDLSS(String(decoding: before, as: UTF8.self)))
+        let original = app.globalConfig.appendingPathExtension("gptkpatcher.bak")
+        for key in AppSettings.legacyDLSSKeys where FileSafety.exists(original) && CXConfig.rawValue(of: key, in: original) == nil {
+            XCTAssertNil(CXConfig.value(of: key, in: resultConf), key)
+        }
         try assertSigned(result)
         try assertSigned(app.url)
         XCTAssertEqual(try Data(contentsOf: app.globalConfig), before)
