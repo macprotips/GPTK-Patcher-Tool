@@ -10,21 +10,25 @@ enum CXConfig {
     /// CrossOver's parser is case-insensitive and lets a later line override an earlier one.
     static func value(of key: String, in conf: URL) -> String? {
         guard let text = try? String(contentsOf: conf, encoding: .utf8) else { return nil }
+        return value(of: key, inText: text)
+    }
+
+    static func value(of key: String, inText text: String, sectionName: String = section) -> String? {
         var inSection = false
         var found: String?
         for line in text.components(separatedBy: .newlines) {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
-            if trimmed.hasPrefix("[") { inSection = isSectionHeader(trimmed); continue }
+            if trimmed.hasPrefix("[") { inSection = isSectionHeader(trimmed, sectionName: sectionName); continue }
             guard inSection, let (k, v) = parseAssignment(trimmed), k.caseInsensitiveCompare(key) == .orderedSame else { continue }
-            found = v
+            found = v == "<undef>" ? nil : v
         }
         return found
     }
 
-    private static func isSectionHeader(_ line: String) -> Bool {
+    private static func isSectionHeader(_ line: String, sectionName: String = section) -> Bool {
         guard let end = line.firstIndex(of: "]") else { return false }
         let suffix = line[line.index(after: end)...].trimmingCharacters(in: .whitespaces)
-        return String(line[...end]).caseInsensitiveCompare(section) == .orderedSame
+        return String(line[...end]).caseInsensitiveCompare(sectionName) == .orderedSame
             && (suffix.isEmpty || suffix.hasPrefix(";") || suffix.hasPrefix("#"))
     }
 
@@ -92,8 +96,9 @@ enum CXConfig {
 
     /// `"Key" = "Value"`, optionally followed by a `; comment`.
     private static func parseAssignment(_ line: String) -> (String, String)? {
-        guard line.hasPrefix("\""), let eq = line.range(of: "=") else { return nil }
-        let key = line[..<eq.lowerBound].trimmingCharacters(in: CharacterSet(charactersIn: "\" "))
+        guard !line.hasPrefix(";"), !line.hasPrefix("#"), let eq = line.range(of: "=") else { return nil }
+        let key = line[..<eq.lowerBound].trimmingCharacters(in: .whitespaces)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "\""))
         var rest = line[eq.upperBound...].trimmingCharacters(in: .whitespaces)
         if rest.hasPrefix("\""), let close = rest.dropFirst().firstIndex(of: "\"") {
             rest = String(rest[rest.index(after: rest.startIndex)..<close])
@@ -128,24 +133,65 @@ enum WineTemp {
 }
 
 enum BottleEnv {
-    static var bottlesDirectory: URL {
-        FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Application Support/CrossOver/Bottles")
-    }
-
     struct Bottle: Identifiable, Hashable, Sendable {
         let name: String
         let conf: URL
-        var id: String { name }
+        var managed = false
+        var id: String { conf.path }
     }
 
-    static func listBottles() -> [Bottle] {
-        let fm = FileManager.default
-        guard let names = try? fm.contentsOfDirectory(atPath: bottlesDirectory.path) else { return [] }
-        return names.sorted().compactMap { name in
-            let conf = bottlesDirectory.appendingPathComponent(name).appendingPathComponent("cxbottle.conf")
-            return fm.fileExists(atPath: conf.path) ? Bottle(name: name, conf: conf) : nil
+    /// Resolve the shared CrossOver and Preview bottle paths without invoking a shell.
+    static func discover(app: CrossOverBundle? = nil,
+                         environment: [String: String] = ProcessInfo.processInfo.environment,
+                         home: URL = FileManager.default.homeDirectoryForCurrentUser,
+                         preferredDirectory: String? = nil) throws -> [Bottle] {
+        let userFolder = home.appendingPathComponent("Library/Application Support/CrossOver")
+        let userConfig = userFolder.appendingPathComponent("CrossOver.conf")
+        var results: [Bottle] = []
+        var seen = Set<String>()
+        var bottlePath = environment["CX_BOTTLE_PATH"]
+        var managedPath = environment["CX_MANAGED_BOTTLE_PATH"]
+        var configuredPath: String?
+        for conf in [app?.globalConfig, userConfig].compactMap({ $0 }) where FileSafety.exists(conf) {
+            let text = try String(contentsOf: conf, encoding: .utf8)
+            bottlePath = CXConfig.value(of: "CX_BOTTLE_PATH", inText: text) ?? bottlePath
+            managedPath = CXConfig.value(of: "CX_MANAGED_BOTTLE_PATH", inText: text) ?? managedPath
+            configuredPath = CXConfig.value(of: "BottlePath", inText: text, sectionName: "[CrossOver]") ?? configuredPath
         }
+        // The Mac GUI also stores the bottle location in the shared preferences domain.
+        // Never consult live preferences when inspecting a separate home directory.
+        let preference = preferredDirectory ?? (home == FileManager.default.homeDirectoryForCurrentUser
+            ? CFPreferencesCopyAppValue("BottleDir" as CFString, "com.codeweavers.CrossOver" as CFString) as? String : nil)
+        let privateRoot = [bottlePath, configuredPath, preference].compactMap { $0 }.first { !$0.isEmpty }
+            ?? userFolder.appendingPathComponent("Bottles").path
+        let managedRoot = managedPath.flatMap { $0.isEmpty ? nil : $0 } ?? "/Library/Application Support/CrossOver/Bottles"
+        // If the same location is visible in both lists, keep it read-only.
+        for (path, restricted) in [(managedRoot, true), (privateRoot, false)] {
+            var expanded = path.replacingOccurrences(of: "${HOME}", with: home.path)
+                .replacingOccurrences(of: "${USER}", with: environment["USER"] ?? NSUserName())
+            if let app { expanded = expanded.replacingOccurrences(of: "${CX_ROOT}", with: app.sharedSupport.path) }
+            for component in expanded.split(separator: ":") {
+                var root = String(component)
+                for (token, value) in [("~", home.path), ("$HOME", home.path), ("$CX_ROOT", app?.sharedSupport.path)] {
+                    if let value, root == token || root.hasPrefix(token + "/") { root = value + root.dropFirst(token.count) }
+                }
+                guard root.hasPrefix("/"), !root.contains("$") else {
+                    throw PatchError.io("Cannot resolve bottle directory \(root). Check CrossOver’s bottle path.")
+                }
+                let folder = URL(fileURLWithPath: root)
+                guard FileSafety.exists(folder) else { continue }
+                for name in try FileManager.default.contentsOfDirectory(atPath: root).sorted() {
+                    let conf = folder.appendingPathComponent(name).appendingPathComponent("cxbottle.conf")
+                    guard FileSafety.exists(conf), seen.insert(conf.resolvingSymlinksInPath().path).inserted else { continue }
+                    results.append(Bottle(name: name, conf: conf, managed: restricted))
+                }
+            }
+        }
+        return results
+    }
+
+    static func editableBottles(app: CrossOverBundle? = nil) throws -> [Bottle] {
+        try discover(app: app).filter { !$0.managed }
     }
 
     /// A bottle with Wine processes still alive: its wineserver, and/or programs left over from a
@@ -233,14 +279,11 @@ enum BottleEnv {
         return RunningBottle(prefix: prefix, serverPID: server?.pid, wineserver: server?.binary, cxRoot: server?.cxRoot, clientPIDs: clients)
     }
 
-    static func runningBottles() -> [RunningBottle] {
-        listBottles().compactMap(runningBottle(for:))
-    }
-
     /// Bottle sessions started from the given CrossOver app, used by scoped settings controls.
     static func runningBottles(startedFrom app: URL) -> [RunningBottle] {
         let root = app.appendingPathComponent("Contents/SharedSupport/CrossOver").standardizedFileURL.path
-        return runningBottles().filter { $0.cxRoot.map { URL(fileURLWithPath: $0).standardizedFileURL.path == root } ?? false }
+        let bottles = (try? discover(app: CrossOverBundle(url: app))) ?? []
+        return bottles.compactMap(runningBottle(for:)).filter { $0.cxRoot.map { URL(fileURLWithPath: $0).standardizedFileURL.path == root } ?? false }
     }
 
     struct AppProcess: Hashable, Sendable {
@@ -365,7 +408,7 @@ enum Metal4Mode: String, CaseIterable, Identifiable {
 
     /// The default is chosen by the installed toolkit, not by this UI.
     static var defaultDescription: String {
-        "Default lets the toolkit decide. On and Off only work where the toolkit and macOS support Metal 4."
+        "Applies to DirectX 12 in supported D3DMetal versions. GPTK 4 beta 4 defaults to On on macOS 27 or later."
     }
 }
 
@@ -408,18 +451,16 @@ struct GraphicsSettings: Sendable, Equatable {
     var moltenVK: [String: String] = [:]
     var storeInCopy = true
 
-    /// key → value; a nil value leaves whatever the file already has. DLSS → MetalFX is always on.
+    // Leave DLSS and backend selection to CrossOver. Only write requested options.
     var assignments: [(key: String, value: String?)] {
-        [("D3DM_ENABLE_METALFX", "1"),
-         ("DXMT_ENABLE_NVEXT", "1"),
-         ("D3DM_MAX_FPS", fpsCap.map(String.init)),
+        [("D3DM_MAX_FPS", fpsCap.map(String.init)),
          ("MTL_HUD_ENABLED", metalHUD ? "1" : nil)]
             + MoltenVKLibrary.allSettings.keys.sorted().map { ($0, moltenVK[$0]) }
     }
 
     var summary: String {
-        "DLSS → MetalFX on" + (fpsCap.map { ", cap \($0) fps" } ?? "") + (metalHUD ? ", Metal HUD on" : "")
-            + (moltenVK.isEmpty ? "" : ", MoltenVK " + moltenVK.keys.sorted().joined(separator: ", "))
+        let choices = assignments.compactMap { key, value in value.map { "\(key)=\($0)" } }
+        return choices.isEmpty ? "unchanged" : choices.joined(separator: ", ")
     }
 
     /// Human-readable outcome of `apply`.

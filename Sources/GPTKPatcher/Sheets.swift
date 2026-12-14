@@ -29,6 +29,7 @@ struct WhatChangesPopover: View {
         bullet("Adds the file DLSS games look for. Turn DLSS on per game in NotProton's panel in Steam.")
         bullet("Signs the patched app so macOS opens it.")
         bullet("D3DMetal only runs on NotProton's Rosetta version, not the FEX one.")
+        bullet("Choose the graphics backend in NotProton for each game. CrossOver's bottle settings don't apply there.")
     }
 
     @ViewBuilder private var crossOver: some View {
@@ -38,7 +39,7 @@ struct WhatChangesPopover: View {
             bullet("Patches CrossOver.app in place.")
         }
         bullet("Replaces D3DMetal with the toolkit's, keeping the original.")
-        bullet("Adds the file DLSS games look for, and routes DLSS to MetalFX in every bottle.")
+        bullet("Adds the file DLSS games look for when the toolkit provides MetalFX. Your CrossOver DLSS settings stay as they are.")
         bullet("Replaces MoltenVK, DXMT or DXVK when you choose a build, keeping the original. MoltenVK games get the settings they need.")
         bullet("Adds KosmicKrisp instead of MoltenVK when you choose it. Every Vulkan and DXVK game then uses it, and choosing MoltenVK again takes it out.")
         bullet("Signs the patched app so macOS opens it.")

@@ -84,7 +84,10 @@ enum PatchedAppRegistry {
         guard let data = try? Data(contentsOf: url.appendingPathComponent(receiptPath)),
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return [] }
         var found: [(String, String)] = []
-        if let version = json["gptkD3DMetalVersion"] as? String { found.append(("Game Porting Toolkit", version)) }
+        if let recorded = json["gptkD3DMetalVersion"] as? String {
+            let installed = (try? CrossOverBundle(url: url))?.installedD3DMetalVersion
+            found.append(("Game Porting Toolkit", installed ?? recorded))
+        }
         if let version = json["dxmtVersion"] as? String { found.append(("DXMT", version)) }
         if let build = json["moltenVKBuild"] as? String {
             let known = MoltenVKLibrary.known(for: build)
@@ -105,11 +108,12 @@ enum PatchedAppRegistry {
               let bundle = try? CrossOverBundle(url: url) else { return nil }
         let recorded = json["gptkD3DMetalVersion"] as? String
         let installed = bundle.installedD3DMetalVersion
-        let version = recorded ?? installed ?? "?"
+        let version = installed ?? recorded ?? "?"
         let date = (json["date"] as? String).flatMap { ISO8601DateFormatter().date(from: $0) }
         // Only decidable when the receipt names a toolkit and the app still has a D3DMetal to read.
         let replaced = recorded != nil && installed != nil && recorded != installed
-        let carries = PatchReceipt.read(receipt).map(PatchJob.nameComponent(for:)) ?? "GPTK \(version)"
+        let carries = replaced ? "Bundled D3DMetal \(version)"
+            : PatchReceipt.read(receipt).map(PatchJob.nameComponent(for:)) ?? "GPTK \(version)"
         return PatchedApp(url: url, name: bundle.name, gptkVersion: version, carries: carries, patchedAt: date,
                           patchReplaced: replaced)
     }

@@ -252,9 +252,10 @@ enum MoltenVKLibrary {
             (0..<4).reduce(UInt32(0)) { $0 | (UInt32(head[head.startIndex + offset + $1]) << (8 * UInt32($1))) }
         }
         func name(_ cpu: UInt32) -> String? {
-            switch cpu & ~0x0100_0000 {   // mask the 64-bit ABI flag
-            case 7: return "x86_64"
-            case 12: return "arm64"
+            // A 32-bit i386 or ARM image cannot supply a 64-bit Wine slot.
+            switch cpu {
+            case 0x0100_0007: return "x86_64"
+            case 0x0100_000c: return "arm64"
             default: return nil
             }
         }

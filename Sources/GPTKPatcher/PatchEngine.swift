@@ -36,7 +36,6 @@ final class PatchEngine {
     var crossOver: CrossOverBundle? {
         get { crossOverSelection }
         set {
-            guard newValue?.url != crossOverSelection?.url else { return }
             crossOverSelection = newValue
             refreshInstalledVersions()
         }
@@ -117,7 +116,10 @@ final class PatchEngine {
     private var importToken: CancellationToken?
     var isCancelling = false
 
-    init() {
+    private let inspectionBottles: [BottleEnv.Bottle]?
+
+    init(bottles: [BottleEnv.Bottle]? = nil) {
+        inspectionBottles = bottles
         let saved = UserDefaults.standard.string(forKey: Self.folderKey).map { URL(fileURLWithPath: $0) }
         if let saved, FileManager.default.isDirectory(saved) {
             outputFolder = saved
@@ -134,8 +136,15 @@ final class PatchEngine {
 
     var isRunning: Bool { if case .running = phase { return true } else { return false } }
     var isImporting: Bool { importToken != nil }
-    var isBusy: Bool { isRunning || isImporting || notProtonUpdating }
-    var compatibilityIssue: String? { selectedToolkit?.compatibilityIssue }
+    var isBusy: Bool { isRunning || isImporting || notProtonUpdating || resettingFramework }
+    var compatibilityIssue: String? {
+        guard let toolkit = selectedToolkit else { return nil }
+        if let issue = toolkit.compatibilityIssue { return issue }
+        guard let crossOver else { return nil }
+        do {
+            return D3DMetalSafety.compatibilityIssue(toolkit.lib, replacing: try crossOver.gptkDirectory())
+        } catch { return error.localizedDescription }
+    }
     /// Either component is enough to patch; both is the usual case.
     var hasSomethingToInstall: Bool {
         selectedToolkit != nil || selectedDXMT != nil || selectedMoltenVK != nil
@@ -145,16 +154,18 @@ final class PatchEngine {
         !needsAppManagement && crossOver != nil && hasSomethingToInstall && importingImage == nil
             && importingDXMT == nil && importingDXVK == nil && importingVulkan == nil && !isBusy
             && compatibilityIssue == nil && dxvkIssue == nil && vulkanIssue == nil && unpacking == nil
+            && (selectedToolkit == nil || (!frameworkOverrides.contains { $0.blocksPatch(keeping: keptOverrides) } && frameworkScanError == nil))
     }
 
     /// Choosing MoltenVK takes KosmicKrisp out, which a DXVK 2.x already in this CrossOver needs.
     var vulkanIssue: String? {
+        if selectedKosmicKrisp != nil, let issue = crossOver?.kosmicKrispLayoutIssue { return issue }
         guard selectedDXVK == nil else { return nil }
         if selectedMoltenVK != nil, crossOverHasKosmicKrisp, crossOverHasDXVK2 {
             return "This CrossOver has DXVK 2.x or later, which needs KosmicKrisp. Choose a DXVK 1.x build too, or keep KosmicKrisp."
         }
         if let build = selectedKosmicKrisp, build.runsDXVK2 == false, crossOverDXVKNeedsFillModeNonSolid {
-            return "\(build.displayName) can't run this CrossOver's DXVK, which needs fillModeNonSolid. Choose a DXVK build from Sikarugir-App/dxvk or DXVK 1.x too."
+            return "\(build.displayName) can't run this CrossOver's DXVK, which needs fillModeNonSolid. Use MoltenVK, a driver with fillModeNonSolid, or a compatible Sikarugir DXVK build."
         }
         return nil
     }
@@ -169,9 +180,12 @@ final class PatchEngine {
     /// DXVK 2.x and later need Vulkan 1.3, which MoltenVK does not have, and upstream's builds
     /// a KosmicKrisp with fillModeNonSolid.
     var dxvkIssue: String? {
-        guard let build = selectedDXVK, !build.runsOnMoltenVK else { return nil }
+        guard let build = selectedDXVK else { return nil }
+        if !build.runsOnMoltenVK, crossOver?.kosmicKrispLayoutIssue != nil {
+            return "\(build.displayName) requires a KosmicKrisp layout the patcher does not support here. Choose DXVK 1.x or leave DXVK unchanged."
+        }
         let kosmicKrisp = selectedKosmicKrisp ?? (selectedMoltenVK == nil ? installedKosmicKrisp : nil)
-        if kosmicKrisp == nil, selectedMoltenVK != nil || !crossOverHasKosmicKrisp {
+        if !build.runsOnMoltenVK, kosmicKrisp == nil, selectedMoltenVK != nil || !crossOverHasKosmicKrisp {
             if !KosmicKrispLibrary.isSupported {
                 return "\(build.displayName) needs KosmicKrisp, which needs macOS 26. Choose a DXVK 1.x build."
             }
@@ -182,7 +196,7 @@ final class PatchEngine {
         // The library's record of the build, or what the receipt kept when it has gone from there.
         let runsDXVK2 = kosmicKrisp?.runsDXVK2 ?? (selectedKosmicKrisp == nil && selectedMoltenVK == nil ? installedKosmicKrispRunsDXVK2 : nil)
         if runsDXVK2 == false, build.needsFillModeNonSolid {
-            return "\(kosmicKrisp?.displayName ?? "This KosmicKrisp") can't run \(build.displayName), which needs fillModeNonSolid. Use a DXVK build from Sikarugir-App/dxvk or DXVK 1.x."
+            return "\(kosmicKrisp?.displayName ?? "This KosmicKrisp") can't run \(build.displayName), which needs fillModeNonSolid. Choose a driver with fillModeNonSolid or a compatible Sikarugir DXVK build."
         }
         return nil
     }
@@ -230,6 +244,7 @@ final class PatchEngine {
             if let destination { Destination.remember(destination) }
             refreshNotProton()
             selectNotProtonsCrossOver()
+            refreshFrameworkOverrides()
             // NotProton's CrossOver is patched where it is, which macOS has to allow first.
             if destination == .notProton, needsAppManagement { Self.openAppManagementSettings() }
         }
@@ -288,12 +303,14 @@ final class PatchEngine {
     /// the CrossOver versions set up in NotProton, and a CrossOver since opened for the first time.
     func windowBecameActive() {
         guard !isBusy else { return }
+        refreshPatchedApps()
         guard forNotProton else {
-            if needsAppManagement { refreshAppManagement() }
+            if let url = crossOverURL { setCrossOver(url) }
+            else { refreshAppManagement() }
             return
         }
         refreshNotProton()
-        if case .failed = crossOverStatus, let url = crossOverURL, isNotProtons(url) {
+        if let url = crossOverURL, isNotProtons(url) {
             setCrossOver(url)
         } else {
             selectNotProtonsCrossOver()
@@ -326,6 +343,15 @@ final class PatchEngine {
     /// Copies the selected CrossOver's patch into NotProton's copy of it, off the main thread
     /// since it copies files, and under the lock patches take.
     func updateNotProton() {
+        guard forNotProton, !isBusy else { return }
+        if let review = review(syncOnly: true) {
+            pendingDowngrade = review
+            return
+        }
+        syncNotProton(approved: [:])
+    }
+
+    private func syncNotProton(approved: [URL: D3DMetalSafety.Downgrade]) {
         guard let crossOver, !isBusy else { return }
         notProtonUpdating = true
         notProtonUpdateError = nil
@@ -334,7 +360,7 @@ final class PatchEngine {
             let result = Result {
                 let lock = try OperationLock()
                 defer { lock.unlock() }
-                return try NotProton.update(from: app)
+                return try NotProton.update(from: app, approved: approved)
             }
             await MainActor.run {
                 switch result {
@@ -587,13 +613,11 @@ final class PatchEngine {
     }
 
     func setCrossOver(_ url: URL) {
-        guard !isRunning else { return }
+        guard !isRunning, !resettingFramework else { return }
         // A duplicate or a CrossOver NotProton has not been given would change nothing there.
         if forNotProton, !isNotProtons(url) { return }
-        defer {
-            refreshInstalledVersions()
-            refreshNotProton()
-        }
+        defer { refreshNotProton() }
+        if crossOverURL != url { keptOverrides.removeAll() }
         crossOverURL = url
         crossOverInstructions = nil
         if case .cancelled = phase { phase = .idle }
@@ -602,9 +626,7 @@ final class PatchEngine {
             _ = try bundle.gptkDirectory()
             try bundle.requireFirstLaunchApproval()
             crossOver = bundle
-            var lines = [bundle.displayVersion]
-            if bundle.hasARM64Wine { lines.append("GPTK applies to Intel bottles only") }
-            crossOverStatus = .ok(lines.joined(separator: "\n"))
+            crossOverStatus = .ok(bundle.displayVersion)
         } catch {
             crossOver = nil
             crossOverStatus = .failed(Self.reason(for: error))
@@ -630,6 +652,7 @@ final class PatchEngine {
     func clearCrossOver() {
         guard !isRunning else { return }
         crossOver = nil
+        keptOverrides.removeAll()
         crossOverURL = nil
         crossOverStatus = .empty
         crossOverInstructions = nil
@@ -646,28 +669,22 @@ final class PatchEngine {
         toolkits = ToolkitLibrary.list()
         if let selected = selectedToolkit, let match = toolkits.first(where: { $0.version == selected.version }) {
             selectedToolkit = match
-        } else if !leavingToolkitAlone {
-            // Nothing chosen yet: start on the newest toolkit, since replacing it is the usual case.
-            // "Unchanged" is a decision, though, and a refresh must not quietly undo it.
-            selectedToolkit = toolkits.first
+        } else {
+            // An app update may already provide something newer. Installing is an explicit choice.
+            selectedToolkit = nil
         }
         if toolkits.isEmpty, case .ok = toolkitStatus { toolkitStatus = .empty }
     }
 
-    /// Set when the toolkit is deliberately left alone, so a refresh does not choose one again.
-    private var leavingToolkitAlone = false
-
     /// Leaves the toolkit in the library but takes it out of this patch, so only the other
     /// components are replaced.
     func clearToolkit() {
-        leavingToolkitAlone = true
         selectedToolkit = nil
         toolkitStatus = .empty
     }
 
     func selectToolkit(_ toolkit: Toolkit) {
         guard !isBusy else { return }
-        leavingToolkitAlone = false
         selectedToolkit = toolkit
         toolkitStatus = .ok(toolkit.version)
     }
@@ -679,7 +696,6 @@ final class PatchEngine {
         importToken = token
         isCancelling = false
         importingImage = url
-        leavingToolkitAlone = false
         toolkitStatus = .checking("Adding to the library…")
         if case .cancelled = phase { phase = .idle }
         Task.detached(priority: .userInitiated) {
@@ -748,13 +764,102 @@ final class PatchEngine {
             installedVulkan = crossOver.flatMap { MoltenVKLibrary.version(of: $0.sharedSupport.appendingPathComponent("lib64/libMoltenVK.dylib")) }
                 .map { "MoltenVK \($0)" }
         }
+        refreshFrameworkOverrides()
     }
 
-    /// Installing a toolkit older than the one already in the app. Legitimate, but never silent.
+    var keptOverrides = Set<D3DMetalOverrides.Entry>()
+    private(set) var frameworkOverrides: [D3DMetalOverrides.Entry] = []
+    private(set) var frameworkScanError: String?
+    private(set) var resettingFramework = false
+    var frameworkResetMessage: String?
+
+    func refreshFrameworkOverrides() {
+        frameworkOverrides = []
+        defer { keptOverrides.formIntersection(frameworkOverrides) }
+        frameworkScanError = nil
+        guard let app = crossOver else { return }
+        do {
+            frameworkOverrides = try D3DMetalOverrides.scan(app: app, bottles: inspectionBottles, forNotProton: forNotProton)
+        } catch {
+            frameworkScanError = "Could not check framework overrides: \(error.localizedDescription)"
+        }
+    }
+
+    func resetFrameworkOverride(_ entry: D3DMetalOverrides.Entry) {
+        guard !isBusy, let app = crossOver else { return }
+        guard mode != .copy || entry.config != app.globalConfig else {
+            frameworkResetMessage = "Duplicate mode protects the original app. Select Patch Existing to edit its defaults."
+            return
+        }
+        resettingFramework = true
+        frameworkResetMessage = nil
+        Task.detached(priority: .userInitiated) {
+            let result = Result { try D3DMetalOverrides.reset(entry, app: app) }
+            await MainActor.run {
+                self.resettingFramework = false
+                switch result {
+                case .success(let backup):
+                    self.frameworkResetMessage = "Override removed. Restart the game for this change to take effect."
+                        + (backup.map { " Backup: \($0.path)" } ?? "")
+                case .failure(let error): self.frameworkResetMessage = error.localizedDescription
+                }
+                self.refreshFrameworkOverrides()
+            }
+        }
+    }
+
+    struct DowngradeReview: Equatable {
+        let source: URL
+        let target: URL
+        let toolkit: URL
+        let forNotProton: Bool
+        let syncOnly: Bool
+        let change: D3DMetalSafety.Downgrade?
+        let runners: [URL: D3DMetalSafety.Downgrade]
+
+        var message: String {
+            var lines: [String] = []
+            if let change {
+                lines.append("\(source.lastPathComponent) has GPTK \(change.installed). This will install GPTK \(change.candidate) \(source == target ? "in place" : "in the duplicate").")
+            }
+            for url in runners.keys.sorted(by: { $0.path < $1.path }) {
+                guard let pair = runners[url] else { continue }
+                let name = url.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().lastPathComponent
+                lines.append("NotProton \(name) will change from GPTK \(pair.installed) to \(pair.candidate).")
+            }
+            lines.append("Games that need the newer version may stop working.")
+            return lines.joined(separator: "\n\n")
+        }
+    }
+
+    var pendingDowngrade: DowngradeReview?
+
     var downgradeNotice: String? {
-        guard let installed = installedD3DMetal, let chosen = selectedToolkit?.version,
-              D3DMetalVersion.isOlder(chosen, than: installed) else { return nil }
-        return "This CrossOver already has D3DMetal \(installed). The toolkit you chose is \(chosen), which is older, and patching replaces the newer one."
+        guard let kit = selectedToolkit, let current = try? crossOver?.gptkDirectory(),
+              let change = D3DMetalSafety.Downgrade(kit.lib, replacing: current) else { return nil }
+        return "Downgrade from GPTK \(change.installed) to \(change.candidate). You’ll be asked to confirm."
+    }
+
+    private func review(syncOnly: Bool) -> DowngradeReview? {
+        guard let app = crossOver, let current = try? app.gptkDirectory(),
+              let lib = syncOnly ? current : selectedToolkit?.lib else { return nil }
+        let change = syncOnly ? nil : D3DMetalSafety.Downgrade(lib, replacing: current)
+        let runners = forNotProton ? NotProton.downgrades(lib, for: app) : [:]
+        guard change != nil || !runners.isEmpty else { return nil }
+        return DowngradeReview(source: app.url, target: mode == .copy ? outputURL : app.url,
+                               toolkit: lib, forNotProton: forNotProton, syncOnly: syncOnly,
+                               change: change, runners: runners)
+    }
+
+    func confirmDowngrade(_ confirmed: DowngradeReview) {
+        pendingDowngrade = nil
+        guard confirmed == review(syncOnly: confirmed.syncOnly) else {
+            logLines = ["The app, toolkit or destination changed during confirmation."]
+            phase = .failed(Failure(title: "Selection changed", message: "Review your selection and try again."))
+            return
+        }
+        if confirmed.syncOnly { syncNotProton(approved: confirmed.runners) }
+        else { startPatch(approved: confirmed) }
     }
 
     /// This app has changed the selected CrossOver in any way, which its receipt records.
@@ -1015,6 +1120,10 @@ final class PatchEngine {
     }
 
     func patch() {
+        startPatch(approved: nil)
+    }
+
+    private func startPatch(approved: DowngradeReview?) {
         guard let crossOver, isReady else { return }
         if mode == .inPlace {
             if !crossOver.runningInstances().isEmpty {
@@ -1023,6 +1132,10 @@ final class PatchEngine {
                                         canQuit: true))
                 return
             }
+        }
+        if approved == nil, let review = review(syncOnly: false) {
+            pendingDowngrade = review
+            return
         }
         let applicationsFolder = Self.defaultFolder
         let token = CancellationToken()
@@ -1043,7 +1156,9 @@ final class PatchEngine {
             moveToApplications: !forNotProton,
             destination: mode == .inPlace ? crossOver.url : outputURL,
             applicationsFolder: applicationsFolder,
-            replaceExisting: false, graphics: graphics, bottles: [])
+            replaceExisting: false, graphics: graphics, bottles: [], bottlesToInspect: inspectionBottles, forNotProton: forNotProton,
+            keptOverrides: keptOverrides, approvedDowngrade: approved?.change, approvedRunners: approved?.runners ?? [:])
+        keptOverrides.removeAll()
         Task.detached(priority: .userInitiated) {
             let outcome: Result<URL, Error> = Result {
                 try PatchJob(request: request, log: log, onStep: onStep, token: token).run()
@@ -1058,7 +1173,7 @@ final class PatchEngine {
                     self.phase = .done(url)
                     if request.mode == .inPlace { self.setCrossOver(url) }
                     // Patch NotProton means its copy as well.
-                    if self.notProtonIsBehind { self.updateNotProton() }
+                    if self.notProtonIsBehind { self.syncNotProton(approved: request.approvedRunners) }
                     // And the launch options a MoltenVK build's games need, when that does not
                     // mean closing Steam. With Steam open the finish screen asks first.
                     if self.forNotProton, let build = request.moltenVK?.catalogue,
@@ -1086,6 +1201,7 @@ final class PatchEngine {
     func reset() {
         guard !isBusy else { return }
         phase = .idle
+        if let url = crossOverURL { setCrossOver(url) }
         launchOptionsMessage = nil
         launchOptionsError = nil
         refreshToolkits()

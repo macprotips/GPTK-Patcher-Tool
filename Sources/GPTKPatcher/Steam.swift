@@ -85,12 +85,12 @@ enum Steam {
 
     /// Rewrites games' launch options in one write, keeping the file as it was beside it.
     static func editLaunchOptions(_ edits: [Edit], config: URL? = localConfig(),
-                                  steamIsRunning: Bool = !running.isEmpty) throws {
+                                  steamIsRunning: Bool = !running.isEmpty, backupURL: URL? = nil) throws {
         guard !steamIsRunning else { throw PatchError.io("Quit Steam first. It overwrites launch options changed while it is open.") }
         let (file, before, after) = try applying(edits, config: config)
         guard after != before else { return }
-        let backup = file.appendingPathExtension("gptkpatcher.bak")
-        try? FileManager.default.removeItem(at: backup)
+        let backup = backupURL ?? file.appendingPathExtension("gptkpatcher.bak")
+        if backupURL == nil { try? FileManager.default.removeItem(at: backup) }
         try FileManager.default.copyItem(at: file, to: backup)
         try after.write(to: file, atomically: true, encoding: .utf8)
     }

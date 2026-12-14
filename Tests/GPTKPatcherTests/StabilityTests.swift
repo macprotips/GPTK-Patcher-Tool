@@ -2,6 +2,529 @@ import XCTest
 import SwiftUI
 @testable import GPTKPatcher
 
+extension StabilityTests {
+    func testBottleConversionLockProtectsSettingsResetAndRollback() throws {
+        let (app, kit) = try fixture()
+        let conf = try write("[Bottle]\nWineArch=win64\n[EnvironmentVariables]\nD3DMETAL_FRAMEWORK_PATH=/stale\n",
+                             "Switch/cxbottle.conf")
+        let b = BottleEnv.Bottle(name: "Switch", conf: conf)
+        let entry = try XCTUnwrap(D3DMetalOverrides.scan(app: app, bottles: [b], environment: [:]).first)
+        let before = try Data(contentsOf: conf)
+        try withExtendedLifetime(BottleConfigLock(config: conf)) {
+            XCTAssertThrowsError(try AppSettings.apply([("MTL_HUD_ENABLED", "1")], to: app, bottleConfig: conf))
+            XCTAssertThrowsError(try D3DMetalOverrides.reset(entry, app: app))
+            XCTAssertThrowsError(try PatchJob(request: request(app, kit, bottles: [b]), log: { _ in }).run()) {
+                XCTAssertTrue($0.localizedDescription.contains("busy"))
+            }
+            XCTAssertEqual(try Data(contentsOf: conf), before)
+            XCTAssertFalse(FileSafety.exists(conf.appendingPathExtension("gptkpatcher.bak")))
+        }
+        try AppSettings.apply([("MTL_HUD_ENABLED", "1")], to: app, bottleConfig: conf)
+        XCTAssertEqual(CXConfig.value(of: "MTL_HUD_ENABLED", in: conf), "1")
+    }
+
+    func testArchitectureSwitchInvalidatesReviewedPathAndWarnsAboutIntelOnly() throws {
+        let (app, _) = try fixture()
+        try fm.createDirectory(at: app.sharedSupport.appendingPathComponent("lib/wine/aarch64-unix"),
+                               withIntermediateDirectories: true)
+        let dual = try CrossOverBundle(url: app.url)
+        let file = root.appendingPathComponent("Custom D3DMetal")
+        try fm.copyItem(at: URL(fileURLWithPath: "/usr/bin/true"), to: file)
+        let conf = try write("[Bottle]\nWineArch=win64\n[EnvironmentVariables]\nD3DMETAL_FRAMEWORK_PATH=\"\(file.path)\"\n",
+                             "Both/cxbottle.conf")
+        let b = BottleEnv.Bottle(name: "Both", conf: conf)
+        func scan() throws -> D3DMetalOverrides.Entry {
+            try XCTUnwrap(D3DMetalOverrides.scan(app: dual, bottles: [b], environment: [:]).first)
+        }
+        let reviewed = try scan()
+        XCTAssertTrue(reviewed.canKeep)
+        let switched = try String(contentsOf: conf).replacingOccurrences(of: "win64", with: "arm64")
+        try switched.write(to: conf, atomically: true, encoding: .utf8)
+        XCTAssertTrue(try scan().blocksPatch(keeping: [reviewed]))
+        try fm.removeItem(at: file)
+        try Shell.check("/usr/bin/lipo", ["/usr/bin/true", "-thin", "x86_64", "-output", file.path])
+        let incompatible = try scan()
+        XCTAssertEqual(incompatible.wineArch, "arm64")
+        XCTAssertTrue(incompatible.compatibilityWarning?.contains("Intel-only") == true)
+        XCTAssertFalse(incompatible.canKeep)
+        XCTAssertTrue(incompatible.blocksPatch(keeping: [incompatible]))
+        try fm.removeItem(at: file)
+        XCTAssertFalse(try scan().canKeep)
+    }
+
+    func testWrongArchitectureAndTruncatedGraphicsShimsAreRejected() throws {
+        let (app, kit) = try fixture()
+        let stock = try app.gptkDirectory()
+        let dll = kit.lib.appendingPathComponent("wine/aarch64-windows/d3d11.dll")
+        try fm.createDirectory(at: dll.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try shim("intel").write(to: dll)
+        XCTAssertTrue(try XCTUnwrap(D3DMetalSafety.replacementIssue(kit.lib, replacing: stock)).contains("aarch64-windows/d3d11.dll"))
+        try shim("ARM", arm: true).write(to: dll)
+        try shim("helper").write(to: dll.deletingLastPathComponent().appendingPathComponent("libcrossarchitecture.dll"))
+        XCTAssertNil(D3DMetalSafety.replacementIssue(kit.lib, replacing: stock))
+        let intel = kit.lib.appendingPathComponent("wine/x86_64-windows/dxgi.dll")
+        for data in [shim("ARM", arm: true), Data([0x4d, 0x5a]), Data(repeating: 0xff, count: 128)] {
+            try data.write(to: intel)
+            XCTAssertTrue(try XCTUnwrap(D3DMetalSafety.replacementIssue(kit.lib, replacing: stock)).contains("dxgi.dll"))
+        }
+    }
+
+    func testOriginalBackupStillRequiresARMShimsAfterBadPreviousPatch() throws {
+        let (app, kit) = try fixture()
+        let current = try app.gptkDirectory()
+        let saved = current.deletingLastPathComponent().appendingPathComponent("apple_gptk.stock")
+        try fm.copyItem(at: current, to: saved)
+        let file = saved.appendingPathComponent("wine/aarch64-windows/d3d11.dll")
+        try fm.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try shim("stock", arm: true).write(to: file)
+        XCTAssertTrue(try XCTUnwrap(D3DMetalSafety.replacementIssue(kit.lib, replacing: current)).contains("aarch64-windows/d3d11.dll"))
+    }
+
+
+    func testDocumentedHostRequirementsOverrideLowerFrameworkMinimum() {
+        let sonoma = OperatingSystemVersion(majorVersion: 14, minorVersion: 7, patchVersion: 0)
+        let sequoia = OperatingSystemVersion(majorVersion: 15, minorVersion: 0, patchVersion: 0)
+        for version in ["4.0b3", "4.0b4"] {
+            XCTAssertNotNil(Toolkit.compatibilityIssue(version: version, minimumOS: "14.0", running: sonoma, appleSilicon: true))
+            XCTAssertNil(Toolkit.compatibilityIssue(version: version, minimumOS: "14.0", running: sequoia, appleSilicon: true))
+            XCTAssertNotNil(Toolkit.compatibilityIssue(version: version, minimumOS: "15.1", running: sequoia, appleSilicon: true))
+            XCTAssertNotNil(Toolkit.compatibilityIssue(version: version, minimumOS: nil, running: sequoia, appleSilicon: false))
+        }
+    }
+
+    func testMissingSharedLoaderAndIntelD3D11AreRejected() throws {
+        let (app, kit) = try fixture()
+        let stock = try app.gptkDirectory()
+        let loader = stock.appendingPathComponent("external/libd3dshared.dylib")
+        try fm.copyItem(at: URL(fileURLWithPath: "/usr/bin/true"), to: loader)
+        XCTAssertTrue(try XCTUnwrap(D3DMetalSafety.replacementIssue(kit.lib, replacing: stock)).contains("loader"))
+        try fm.copyItem(at: loader, to: kit.lib.appendingPathComponent("external/libd3dshared.dylib"))
+        XCTAssertNil(D3DMetalSafety.replacementIssue(kit.lib, replacing: stock))
+        try Data("shim".utf8).write(to: stock.appendingPathComponent("wine/x86_64-windows/d3d11.dll"))
+        XCTAssertTrue(try XCTUnwrap(D3DMetalSafety.replacementIssue(kit.lib, replacing: stock)).contains("d3d11.dll"))
+    }
+
+    func testDefaultPatchPreservesDLSSPreferencesAndNativeAlias() throws {
+        let (app, kit) = try fixture()
+        try AppSettings.apply([("D3DM_ENABLE_METALFX","0"), ("DXMT_ENABLE_NVEXT","0")], to: app)
+        let before = try Data(contentsOf: app.globalConfig)
+        let oldBackup = try Data(contentsOf: app.globalConfig.appendingPathExtension("gptkpatcher.bak"))
+        let alias = "wine/x86_64-windows/nvngx.dll"
+        try shim("native").write(to: kit.lib.appendingPathComponent(alias))
+        let url = try PatchJob(request: request(app, kit, graphics: GraphicsSettings()), log: { _ in }).run()
+        let copy = try CrossOverBundle(url: url)
+        XCTAssertEqual(try Data(contentsOf: copy.globalConfig), before)
+        XCTAssertEqual(try Data(contentsOf: copy.gptkDirectory().appendingPathComponent(alias)), shim("native"))
+        XCTAssertEqual(try Data(contentsOf: copy.globalConfig.appendingPathExtension("gptkpatcher.bak")), oldBackup)
+        XCTAssertTrue(GraphicsSettings().assignments.compactMap(\.value).isEmpty)
+    }
+
+    func testCustomSearchPathsIncludeManagedAndDeduplicateAliases() throws {
+        let (app, _) = try fixture()
+        let config = "[EnvironmentVariables]\nD3DMETAL_FRAMEWORK_PATH=/old\n"
+        _ = try write(config, "home/first/alex/test/cxbottle.conf")
+        _ = try write(config, "home/second/test/cxbottle.conf")
+        _ = try write(config, "home/admin/group/cxbottle.conf")
+        let home = root.appendingPathComponent("home")
+        let env = ["USER":"alex", "CX_BOTTLE_PATH":"~/first/${USER}:${HOME}/second:~/second:~/admin",
+                   "CX_MANAGED_BOTTLE_PATH":"~/admin"]
+        let preferred = try BottleEnv.discover(app: app, environment: ["CX_MANAGED_BOTTLE_PATH": "~/unused"],
+                                                home: home, preferredDirectory: "~/second")
+        XCTAssertEqual(preferred.map(\.name), ["test"])
+        let items = try D3DMetalOverrides.scan(app: app, environment: env, home: home)
+        XCTAssertEqual(items.count, 3)
+        let managed = try XCTUnwrap(items.first { $0.bottle?.managed == true })
+        XCTAssertThrowsError(try D3DMetalOverrides.reset(managed, app: app))
+        XCTAssertThrowsError(try BottleEnv.discover(app: app, environment: ["CX_BOTTLE_PATH":"/${UNKNOWN}/path"], home: home))
+    }
+
+    @MainActor func testDuplicateCannotResetOriginalDefaults() throws {
+        let (app, _) = try fixture()
+        try AppSettings.apply([(D3DMetalOverrides.key, "/old")], to: app)
+        let engine = PatchEngine(bottles: [])
+        engine.mode = .copy
+        engine.setCrossOver(app.url)
+        let entry = try XCTUnwrap(engine.frameworkOverrides.first)
+        XCTAssertTrue(entry.blocksPatch(keeping: [entry]))
+        engine.resetFrameworkOverride(entry)
+        XCTAssertTrue(engine.frameworkResetMessage?.contains("Duplicate") == true)
+        XCTAssertEqual(CXConfig.value(of: D3DMetalOverrides.key, in: app.globalConfig), "/old")
+        try assertSigned(app.url)
+    }
+
+    @MainActor func testLegacySelectionIsReadOnlyAndKeptPathMustMatchOnRecheck() throws {
+        let (app, kit) = try fixture()
+        let legacy = try app.gptkDirectory().deletingLastPathComponent().appendingPathComponent("apple_gptk3")
+        try fm.createDirectory(at: legacy, withIntermediateDirectories: true)
+        let conf = try write("[EnvironmentVariables]\nCX_GRAPHICS_BACKEND_VERSION=3\n", "dual/cxbottle.conf")
+        let bottle = BottleEnv.Bottle(name: "dual", conf: conf)
+        let engine = PatchEngine(bottles: [bottle])
+        engine.mode = .copy
+        engine.setCrossOver(app.url)
+        engine.selectToolkit(kit)
+        let selection = try XCTUnwrap(engine.frameworkOverrides.first)
+        XCTAssertTrue(selection.versionSelection)
+        XCTAssertTrue(engine.isReady)
+        XCTAssertThrowsError(try D3DMetalOverrides.reset(selection, app: app))
+        try CXConfig.set(D3DMetalOverrides.key, to: "/intentional", in: conf)
+        engine.refreshFrameworkOverrides()
+        XCTAssertFalse(engine.isReady)
+        let custom = try XCTUnwrap(engine.frameworkOverrides.first { $0.canKeep })
+        engine.keptOverrides.insert(custom)
+        XCTAssertTrue(engine.isReady)
+        var job = request(app, kit)
+        job.bottlesToInspect = [bottle]
+        job.keptOverrides = engine.keptOverrides
+        let before = try Data(contentsOf: conf)
+        _ = try PatchJob(request: job, log: { _ in }).run()
+        XCTAssertEqual(try Data(contentsOf: conf), before)
+        try fm.removeItem(at: job.destination)
+        try CXConfig.set(D3DMetalOverrides.key, to: "/unexpected", in: conf)
+        engine.refreshFrameworkOverrides()
+        XCTAssertFalse(engine.isReady)
+        XCTAssertThrowsError(try PatchJob(request: job, log: { _ in }).run())
+        XCTAssertFalse(fm.fileExists(atPath: job.destination.path))
+    }
+
+    func testOverrideIntroducedDuringPatchingPreventsFalseSuccessAndRollsBack() throws {
+        let (app, kit) = try fixture()
+        let conf = try write("[EnvironmentVariables]\n", "late-override/cxbottle.conf")
+        for mode in PatchMode.allCases {
+            try "[EnvironmentVariables]\n".write(to: conf, atomically: true, encoding: .utf8)
+            var req = request(app, kit, mode: mode)
+            req.bottlesToInspect = [BottleEnv.Bottle(name: "late", conf: conf)]
+            XCTAssertThrowsError(try PatchJob(request: req, log: { _ in }, onStep: { step in
+                if step == .finalizing {
+                    try! CXConfig.set(D3DMetalOverrides.key, to: "/old/framework", in: conf)
+                }
+            }).run())
+            XCTAssertEqual(app.installedD3DMetalVersion, "3.0")
+            XCTAssertEqual(CXConfig.value(of: D3DMetalOverrides.key, in: conf), "/old/framework",
+                           "Do not undo another app's unrelated change")
+            XCTAssertFalse(fm.fileExists(atPath: root.appendingPathComponent("Patched.app").path))
+            try assertSigned(app.url)
+        }
+    }
+
+    func testOfficialPreviewRejectsAnOlderToolkitWithoutModifyingTheApp() throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let source = env["GPTKPATCHER_TEST_CROSSOVER"], let old = env["GPTKPATCHER_TEST_OLD_TOOLKIT"] else {
+            throw XCTSkip("Set the official CrossOver and an older toolkit for the real downgrade check.")
+        }
+        // Never target a live installation, even when testing an expected rejection.
+        let disposable = root.appendingPathComponent("Preview under test.app")
+        try fm.copyItem(at: URL(fileURLWithPath: source), to: disposable)
+        let app = try CrossOverBundle(url: disposable)
+        let lib = URL(fileURLWithPath: old)
+        let version = try XCTUnwrap(D3DMetalInfo.read(inLib: lib).version)
+        let beforeVersion = try XCTUnwrap(app.installedD3DMetalVersion)
+        XCTAssertTrue(D3DMetalVersion.isOlder(version, than: beforeVersion))
+        let kit = Toolkit(version: version, lib: lib, importedAt: Date(), minimumOS: nil, sourceName: nil)
+        let before = try Data(contentsOf: app.globalConfig)
+        let approval = try XCTUnwrap(D3DMetalSafety.Downgrade(lib, replacing: app.gptkDirectory()))
+        for mode in PatchMode.allCases {
+            var job = request(app, kit, mode: mode)
+            for allow in [false, true] {
+                job.approvedDowngrade = allow ? approval : nil
+                XCTAssertThrowsError(try PatchJob(request: job, log: { _ in }).run()) { error in
+                    XCTAssertTrue(error.localizedDescription.contains("arm64"), error.localizedDescription)
+                }
+            }
+            XCTAssertEqual(try CrossOverBundle(url: app.url).installedD3DMetalVersion, beforeVersion)
+            XCTAssertEqual(try Data(contentsOf: app.globalConfig), before)
+            XCTAssertFalse(fm.fileExists(atPath: root.appendingPathComponent("Patched.app").path))
+            try assertSigned(app.url)
+        }
+    }
+
+    @MainActor
+    func testExternalCrossOverUpdateRefreshesVersionMetadataAndReadiness() throws {
+        let (app, kit) = try fixture()
+        let engine = PatchEngine(bottles: [])
+        engine.mode = .copy
+        engine.setCrossOver(app.url)
+        engine.selectToolkit(kit)
+        XCTAssertTrue(engine.isReady)
+        let info = app.url.appendingPathComponent("Contents/Info.plist")
+        var metadata = try XCTUnwrap(NSDictionary(contentsOf: info) as? [String: Any])
+        metadata["CFBundleShortVersionString"] = "27.0"
+        metadata["CFBundleVersion"] = "27.0.41428"
+        try plist(metadata, at: info)
+        try plist(["CFBundleShortVersionString": "4.0b4"],
+                  at: try app.gptkDirectory().appendingPathComponent("external/D3DMetal.framework/Versions/A/Resources/Info.plist"))
+        engine.windowBecameActive()
+        XCTAssertEqual(engine.installedD3DMetal, "4.0b4")
+        XCTAssertEqual(engine.crossOver?.version, "27.0")
+        XCTAssertEqual(engine.crossOver?.build, "27.0.41428")
+        XCTAssertTrue(engine.isReady)
+        XCTAssertTrue(engine.downgradeNotice?.contains("4.0b4") == true)
+        engine.clearCrossOver()
+        XCTAssertNil(engine.installedD3DMetal)
+    }
+
+    @MainActor
+    func testStoredToolkitsAreNeverSelectedImplicitly() {
+        let engine = PatchEngine(bottles: [])
+        engine.refreshToolkits()
+        XCTAssertNil(engine.selectedToolkit)
+    }
+
+    func testDowngradeIsRejectedBeforeCopyOrInPlaceMutationUsingActualVersion() throws {
+        let (app, _) = try fixture()
+        let lib = try payloadLib("2.0")
+        // A stale manifest must not hide the version in the actual payload.
+        let kit = Toolkit(version: "9.0", lib: lib, importedAt: Date(), minimumOS: "14.0", sourceName: nil)
+        let before = try Data(contentsOf: app.globalConfig)
+        for mode in PatchMode.allCases {
+            let req = request(app, kit, mode: mode)
+            XCTAssertThrowsError(try PatchJob(request: req, log: { _ in }).run()) { error in
+                XCTAssertTrue(error.localizedDescription.contains("downgrade"), error.localizedDescription)
+            }
+            XCTAssertEqual(app.installedD3DMetalVersion, "3.0")
+            XCTAssertEqual(try Data(contentsOf: app.globalConfig), before)
+            XCTAssertFalse(fm.fileExists(atPath: root.appendingPathComponent("Patched.app").path))
+            XCTAssertFalse(app.hasPatchBackup)
+            try assertSigned(app.url)
+        }
+    }
+
+    func testApprovalIsLimitedToOneVersionPairInBothModes() throws {
+        let (app, _) = try fixture()
+        let older = try payloadLib("2.0")
+        let different = try payloadLib("1.0")
+        let kit = Toolkit(version: "2.0", lib: older, importedAt: Date(), minimumOS: nil, sourceName: nil)
+        let approval = try XCTUnwrap(D3DMetalSafety.Downgrade(older, replacing: app.gptkDirectory()))
+        for mode in [PatchMode.copy, .inPlace] {
+            var job = request(app, kit, mode: mode)
+            job.moveToApplications = false
+            job.approvedDowngrade = try XCTUnwrap(D3DMetalSafety.Downgrade(different, replacing: app.gptkDirectory()))
+            XCTAssertThrowsError(try PatchJob(request: job, log: { _ in }).run()) { error in
+                XCTAssertTrue(error.localizedDescription.contains("changed"), error.localizedDescription)
+            }
+            XCTAssertEqual(app.installedD3DMetalVersion, "3.0")
+            job.approvedDowngrade = approval
+            let result = try PatchJob(request: job, log: { _ in }).run()
+            XCTAssertEqual(try CrossOverBundle(url: result).installedD3DMetalVersion, "2.0")
+            XCTAssertEqual(try CrossOverBundle(url: app.url).installedD3DMetalVersion, mode == .copy ? "3.0" : "2.0")
+            try assertSigned(result)
+        }
+    }
+
+    func testIntelOnlyCrossOverCanReturnToAnOlderIntelToolkit() throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let source = env["GPTKPATCHER_TEST_INTEL"], let old = env["GPTKPATCHER_TEST_OLD_TOOLKIT"] else {
+            throw XCTSkip("Set an Intel-only CrossOver patched with a universal toolkit and an older Intel toolkit.")
+        }
+        let app = try CrossOverBundle(url: URL(fileURLWithPath: source))
+        let lib = URL(fileURLWithPath: old)
+        let approval = try XCTUnwrap(D3DMetalSafety.Downgrade(lib, replacing: app.gptkDirectory()))
+        let kit = Toolkit(version: approval.candidate, lib: lib, importedAt: Date(), minimumOS: nil, sourceName: nil)
+        var job = request(app, kit, mode: .copy, graphics: GraphicsSettings())
+        XCTAssertThrowsError(try PatchJob(request: job, log: { _ in }).run()) { error in
+            XCTAssertTrue(error.localizedDescription.contains("downgrade"), error.localizedDescription)
+        }
+        job.approvedDowngrade = approval
+        let result = try PatchJob(request: job, log: { _ in }).run()
+        XCTAssertEqual(try CrossOverBundle(url: result).installedD3DMetalVersion, approval.candidate)
+        XCTAssertEqual(try CrossOverBundle(url: app.url).installedD3DMetalVersion, approval.installed)
+        try assertSigned(result)
+        if let output = env["GPTKPATCHER_TEST_DOWNGRADE_OUTPUT"] {
+            try fm.copyItem(at: result, to: URL(fileURLWithPath: output))
+        }
+    }
+
+    @MainActor
+    func testTwoToolkitRootsRequireReviewBeforePatching() throws {
+        let (app, kit) = try fixture()
+        try fm.createDirectory(at: app.sharedSupport.appendingPathComponent("lib/apple_gptk"), withIntermediateDirectories: true)
+        XCTAssertThrowsError(try app.gptkDirectory())
+        let engine = PatchEngine(bottles: [])
+        engine.setCrossOver(app.url)
+        engine.selectToolkit(kit)
+        XCTAssertFalse(engine.isReady)
+        XCTAssertThrowsError(try PatchJob(request: request(app, kit), log: { _ in }).run())
+        XCTAssertFalse(fm.fileExists(atPath: root.appendingPathComponent("Patched.app").path))
+    }
+
+    func testIdenticallyNumberedPreviewsUseWineAndDriverLayoutToDecideDowngrades() throws {
+        let (app, _) = try fixture()
+        let parent = app.sharedSupport.appendingPathComponent("lib")
+        let current = parent.appendingPathComponent("apple_gptk")
+        try fm.moveItem(at: app.gptkDirectory(), to: current)
+        try fm.removeItem(at: parent.appendingPathComponent("dxmt/aarch64-windows"))
+        for folder in ["apple_gptk3", "apple_crossarchitecture"] {
+            try fm.createDirectory(at: parent.appendingPathComponent(folder), withIntermediateDirectories: true)
+        }
+        let lib = try payloadLib("2.0")
+        let file = lib.appendingPathComponent(D3DMetalSafety.framework)
+        try fm.removeItem(at: file)
+        try Shell.check("/usr/bin/lipo", ["/usr/bin/true", "-thin", "x86_64", "-output", file.path])
+        let approval = try XCTUnwrap(D3DMetalSafety.Downgrade(lib, replacing: current))
+        XCTAssertNil(D3DMetalSafety.replacementIssue(lib, replacing: current, approved: approval))
+        for folder in ["aarch64", "dxmt/aarch64-windows", "wine/aarch64-windows", "wine/aarch64-unix"] {
+            let location = parent.appendingPathComponent(folder)
+            try fm.createDirectory(at: location, withIntermediateDirectories: true)
+            XCTAssertNotNil(D3DMetalSafety.replacementIssue(lib, replacing: current, approved: approval), folder)
+            try fm.removeItem(at: location)
+        }
+        try fm.createDirectory(at: parent.appendingPathComponent("wine/aarch64-unix"), withIntermediateDirectories: true)
+        // Both the backup and current toolkit may be missing ARM files after a previous bad patch.
+        try fm.removeItem(at: current.appendingPathComponent(D3DMetalSafety.framework))
+        try fm.copyItem(at: file, to: current.appendingPathComponent(D3DMetalSafety.framework))
+        XCTAssertTrue(try XCTUnwrap(D3DMetalSafety.replacementIssue(lib, replacing: current, approved: approval)).contains("arm64"))
+    }
+
+    func testWrongUnixShimAnd32BitMachOAreNotAcceptedAs64Bit() throws {
+        let (app, kit) = try fixture()
+        let library = kit.lib.appendingPathComponent("wine/aarch64-unix/d3d11.so")
+        try fm.createDirectory(at: library.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Shell.check("/usr/bin/lipo", ["/usr/bin/true", "-thin", "x86_64", "-output", library.path])
+        XCTAssertTrue(try XCTUnwrap(D3DMetalSafety.replacementIssue(kit.lib, replacing: app.gptkDirectory())).contains("arm64"))
+        for cpu in [UInt8(7), UInt8(12)] {
+            try Data([0xce, 0xfa, 0xed, 0xfe, cpu, 0, 0, 0]).write(to: library)
+            XCTAssertTrue(MoltenVKLibrary.architectures(of: library).isEmpty)
+        }
+    }
+
+    func testToolkitMustPreserveFrameworkAndLoaderArchitectures() throws {
+        let (app, kit) = try fixture()
+        let binary = kit.lib.appendingPathComponent(D3DMetalSafety.framework)
+        try fm.removeItem(at: binary)
+        try Shell.check("/usr/bin/lipo", ["/usr/bin/true", "-thin", "x86_64", "-output", binary.path])
+        XCTAssertTrue(try XCTUnwrap(D3DMetalSafety.replacementIssue(kit.lib, replacing: app.gptkDirectory())).contains("arm64"))
+        XCTAssertThrowsError(try PatchJob(request: request(app, kit), log: { _ in }).run())
+        try fm.removeItem(at: binary)
+        try fm.copyItem(at: URL(fileURLWithPath: "/usr/bin/true"), to: binary)
+        let loader = kit.lib.appendingPathComponent("external/libd3dshared.dylib")
+        try Shell.check("/usr/bin/lipo", ["/usr/bin/true", "-thin", "x86_64", "-output", loader.path])
+        XCTAssertTrue(try XCTUnwrap(D3DMetalSafety.replacementIssue(kit.lib, replacing: app.gptkDirectory())).contains("loader"))
+        XCTAssertThrowsError(try PatchJob(request: request(app, kit, mode: .inPlace), log: { _ in }).run())
+        try assertSigned(app.url)
+    }
+
+    func testARMShimsAreRequiredAndAliasesAreCreatedForBothArchitectures() throws {
+        let (app, kit) = try fixture()
+        let stock = try app.gptkDirectory()
+        for (sub, ext) in [("aarch64-windows", "dll"), ("aarch64-unix", "so")] {
+            for name in ["d3d12", "dxgi", "nvngx"] {
+                let path = stock.appendingPathComponent("wine/\(sub)/\(name).\(ext)")
+                try fm.createDirectory(at: path.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try Data("ARM shim".utf8).write(to: path)
+            }
+        }
+        try Shell.check("/usr/bin/codesign", ["--force", "--sign", "-", app.url.path])
+        XCTAssertThrowsError(try PatchJob(request: request(app, kit), log: { _ in }).run())
+        for (sub, ext) in [("aarch64-windows", "dll"), ("aarch64-unix", "so")] {
+            for name in ["d3d12", "dxgi", "nvngx-on-metalfx"] {
+                let path = kit.lib.appendingPathComponent("wine/\(sub)/\(name).\(ext)")
+                try fm.createDirectory(at: path.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try (ext == "dll" ? shim("new ARM shim", arm: true) : Data(contentsOf: URL(fileURLWithPath: "/usr/bin/true"))).write(to: path)
+            }
+        }
+        let result = try PatchJob(request: request(app, kit), log: { _ in }).run()
+        let patched = try CrossOverBundle(url: result).gptkDirectory()
+        XCTAssertEqual(try Data(contentsOf: patched.appendingPathComponent("wine/aarch64-windows/nvngx.dll")), shim("new ARM shim", arm: true))
+        XCTAssertEqual(try Data(contentsOf: patched.appendingPathComponent("wine/aarch64-unix/nvngx.so")), try Data(contentsOf: URL(fileURLWithPath: "/usr/bin/true")))
+        try assertSigned(result)
+    }
+
+    func testUnknownFrameworkVersionOrArchitectureIsRejected() throws {
+        let (app, kit) = try fixture()
+        let info = kit.lib.appendingPathComponent("external/D3DMetal.framework/Versions/A/Resources/Info.plist")
+        try plist(["CFBundleShortVersionString": "unknown"], at: info)
+        XCTAssertNotNil(try D3DMetalSafety.replacementIssue(kit.lib, replacing: app.gptkDirectory()))
+        try plist(["CFBundleShortVersionString": "4.0b4"], at: info)
+        try Data("not a binary".utf8).write(to: kit.lib.appendingPathComponent(D3DMetalSafety.framework))
+        XCTAssertThrowsError(try PatchJob(request: request(app, kit), log: { _ in }).run())
+        try assertSigned(app.url)
+    }
+
+    @MainActor
+    func testFrameworkOverridesBlockFormAndJobAndResetKeepsCurrentBackup() throws {
+        let (app, kit) = try fixture()
+        let original = "[Other]\r\n\"D3DMETAL_FRAMEWORK_PATH\" = \"leave\"\r\n[EnvironmentVariables]\r\n\"D3DMETAL_FRAMEWORK_PATH\" = \"/old/beta2\"\r\n[environmentvariables] ; duplicate\r\n\"d3dmetal_framework_path\" = \"\"\r\n\"UNRELATED\" = \"keep\"\r\n"
+        let conf = try write(original, "isolated-bottle/cxbottle.conf")
+        let bottle = BottleEnv.Bottle(name: "isolated", conf: conf)
+        try Data("an older backup".utf8).write(to: conf.appendingPathExtension("gptkpatcher.bak"))
+        let engine = PatchEngine(bottles: [bottle])
+        engine.mode = .copy
+        engine.setCrossOver(app.url)
+        engine.selectToolkit(kit)
+        XCTAssertEqual(engine.frameworkOverrides.count, 1)
+        XCTAssertEqual(engine.frameworkOverrides.first?.value, "")
+        XCTAssertFalse(engine.isReady)
+        // Direct jobs re-read the configuration, independently of the form.
+        for mode in PatchMode.allCases {
+            var req = request(app, kit, mode: mode)
+            req.bottlesToInspect = [bottle]
+            XCTAssertThrowsError(try PatchJob(request: req, log: { _ in }).run())
+            XCTAssertFalse(app.hasPatchBackup)
+        }
+        let entry = try XCTUnwrap(engine.frameworkOverrides.first)
+        try CXConfig.set(D3DMetalOverrides.key, to: "/changed/elsewhere", in: conf)
+        XCTAssertThrowsError(try D3DMetalOverrides.reset(entry, app: app))
+        XCTAssertEqual(CXConfig.value(of: D3DMetalOverrides.key, in: conf), "/changed/elsewhere")
+        try original.write(to: conf, atomically: true, encoding: .utf8)
+        let snapshot = try XCTUnwrap(D3DMetalOverrides.reset(entry, app: app))
+        XCTAssertEqual(try String(contentsOf: snapshot), original)
+        XCTAssertNil(CXConfig.value(of: D3DMetalOverrides.key, in: conf))
+        XCTAssertEqual(CXConfig.value(of: "UNRELATED", in: conf), "keep")
+        XCTAssertTrue(try String(contentsOf: conf).contains("\"D3DMETAL_FRAMEWORK_PATH\" = \"leave\""))
+        engine.windowBecameActive()
+        XCTAssertTrue(engine.frameworkOverrides.isEmpty)
+        XCTAssertTrue(engine.isReady)
+        try assertSigned(app.url)
+    }
+
+    func testAppWideOverrideResetResignsAndPreservesUnrelatedSettings() throws {
+        let (app, _) = try fixture()
+        try AppSettings.apply([(D3DMetalOverrides.key, "/old/toolkit")], to: app)
+        let before = try Data(contentsOf: app.globalConfig)
+        let entries = try D3DMetalOverrides.scan(app: app, bottles: [], environment: [:])
+        let snapshot = try XCTUnwrap(D3DMetalOverrides.reset(XCTUnwrap(entries.first), app: app))
+        XCTAssertEqual(try Data(contentsOf: snapshot), before)
+        XCTAssertNil(CXConfig.value(of: D3DMetalOverrides.key, in: app.globalConfig))
+        XCTAssertEqual(CXConfig.value(of: "UNRELATED", in: app.globalConfig), "keep")
+        try assertSigned(app.url)
+    }
+
+    func testUnquotedOverrideAndUndefMatchCrossOverConfig() throws {
+        let (app, _) = try fixture()
+        let text = "[EnvironmentVariables]\n;D3DMETAL_FRAMEWORK_PATH=/comment\nD3DMETAL_FRAMEWORK_PATH\t = /old/file\n"
+        let conf = try write(text, "custom/cxbottle.conf")
+        let bottle = BottleEnv.Bottle(name: "custom", conf: conf)
+        let entries = try D3DMetalOverrides.scan(app: app, bottles: [bottle], environment: [:])
+        XCTAssertEqual(entries.first?.value, "/old/file")
+        try CXConfig.set(D3DMetalOverrides.key, to: nil, in: conf)
+        XCTAssertEqual(try String(contentsOf: conf), "[EnvironmentVariables]\n;D3DMETAL_FRAMEWORK_PATH=/comment\n")
+        XCTAssertNil(CXConfig.value(of: D3DMetalOverrides.key, inText: text + "D3DMETAL_FRAMEWORK_PATH=<undef>\n"))
+    }
+
+    func testOverrideDiscoveryIncludesUserConfigCustomBottlesAndEnvironment() throws {
+        let (app, _) = try fixture()
+        let home = root.appendingPathComponent("home")
+        _ = try write("[CrossOver]\n\"BottlePath\" = \"${HOME}/custom\"\n[EnvironmentVariables]\n\"D3DMETAL_FRAMEWORK_PATH\" = \"/user/old\"\n", "home/Library/Application Support/CrossOver/CrossOver.conf")
+        _ = try write("[EnvironmentVariables]\n\"D3DMETAL_FRAMEWORK_PATH\" = \"/bottle/old\"\n", "home/custom/example/cxbottle.conf")
+        let entries = try D3DMetalOverrides.scan(app: app, environment: [D3DMetalOverrides.key: "/launch/old"], home: home)
+        XCTAssertEqual(Set(entries.map(\.value)), ["/user/old", "/bottle/old", "/launch/old"])
+        let missing = BottleEnv.Bottle(name: "missing", conf: root.appendingPathComponent("missing.conf"))
+        XCTAssertThrowsError(try D3DMetalOverrides.scan(app: app, bottles: [missing], environment: [:]))
+    }
+
+    func testNotProtonChecksSteamOverridesAndIgnoresCrossOverBottleConfig() throws {
+        let (app, _) = try fixture()
+        try AppSettings.apply([(D3DMetalOverrides.key, "/ignored/by/notproton")], to: app)
+        let home = root.appendingPathComponent("home")
+        let options = "NOTPROTON_ENV_D3DMETAL_FRAMEWORK_PATH='/old/beta3' %command%"
+        let vdf = "\"UserLocalConfigStore\" { \"Software\" { \"Valve\" { \"Steam\" { \"apps\" { \"123\" { \"LaunchOptions\" \"\(options)\" } } } } } }"
+        _ = try write(vdf, "home/Library/Application Support/Steam/userdata/1/config/localconfig.vdf")
+        let entries = try D3DMetalOverrides.scan(app: app, forNotProton: true, environment: [:], home: home)
+        XCTAssertEqual(entries.count, 1)
+        XCTAssertEqual(entries.first?.steamAppID, "123")
+        XCTAssertEqual(entries.first?.value, "/old/beta3")
+    }
+}
+
 final class StabilityTests: XCTestCase {
     private var root: URL!
     private let fm = FileManager.default
@@ -27,11 +550,27 @@ final class StabilityTests: XCTestCase {
         try PropertyListSerialization.data(fromPropertyList: values, format: .xml, options: 0).write(to: url)
     }
 
+    private func shim(_ tag: String, arm: Bool = false) -> Data {
+        var header = Data(repeating: 0, count: 88)
+        header[0] = 0x4d
+        header[1] = 0x5a
+        header[60] = 64
+        header[64] = 0x50
+        header[65] = 0x45
+        header[68] = 0x64
+        header[69] = arm ? 0xaa : 0x86
+        return header + Data(tag.utf8)
+    }
+
     private func payload(at lib: URL, version: String) throws {
         for name in GPTKSource.requiredFiles where name != "external/D3DMetal.framework/D3DMetal" {
             let file = lib.appendingPathComponent(name)
             try fm.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try Data("payload-\(version)-\(name)".utf8).write(to: file)
+            if name == D3DMetalSafety.framework {
+                try fm.copyItem(at: URL(fileURLWithPath: "/usr/bin/true"), to: file)
+            } else {
+                try shim("payload-\(version)-\(name)").write(to: file)
+            }
         }
         let framework = lib.appendingPathComponent("external/D3DMetal.framework")
         try fm.createSymbolicLink(atPath: framework.appendingPathComponent("Versions/Current").path, withDestinationPath: "A")
@@ -39,7 +578,7 @@ final class StabilityTests: XCTestCase {
         try plist(["CFBundleShortVersionString": version, "LSMinimumSystemVersion": "14.0"],
                   at: framework.appendingPathComponent("Versions/A/Resources/Info.plist"))
         let alias = lib.appendingPathComponent("wine/x86_64-windows/nvngx-on-metalfx.dll")
-        try Data("DLSS shim".utf8).write(to: alias)
+        try shim("DLSS shim").write(to: alias)
     }
 
     private func fixture() throws -> (CrossOverBundle, Toolkit) {
@@ -123,12 +662,13 @@ final class StabilityTests: XCTestCase {
 
     private func request(_ app: CrossOverBundle, _ kit: Toolkit?, mode: PatchMode = .copy,
                          dxmt: DXMTBuild? = nil, moltenVK: MoltenVKBuild? = nil,
-                         bottles: [BottleEnv.Bottle] = []) -> PatchRequest {
+                         bottles: [BottleEnv.Bottle] = [],
+                         graphics: GraphicsSettings = GraphicsSettings(fpsCap: 120, metalHUD: true)) -> PatchRequest {
         PatchRequest(crossOver: app, toolkit: kit, dxmt: dxmt, moltenVK: moltenVK,
                      mode: mode,
                      destination: root.appendingPathComponent("Patched.app"),
                      applicationsFolder: root.appendingPathComponent("Applications"), replaceExisting: false,
-                     graphics: GraphicsSettings(fpsCap: 120, metalHUD: true), bottles: bottles)
+                     graphics: graphics, bottles: bottles, bottlesToInspect: [])
     }
 
     private func assertSigned(_ url: URL, file: StaticString = #filePath, line: UInt = #line) throws {
@@ -158,7 +698,7 @@ final class StabilityTests: XCTestCase {
         XCTAssertEqual(getxattr(result.path, "com.apple.quarantine", nil, 0, 0, XATTR_NOFOLLOW), -1)
         XCTAssertGreaterThan(getxattr(app.url.path, "com.apple.quarantine", nil, 0, 0, XATTR_NOFOLLOW), 0)
         let lib = try patched.gptkDirectory()
-        XCTAssertEqual(try Data(contentsOf: lib.appendingPathComponent("wine/x86_64-windows/nvngx.dll")), Data("DLSS shim".utf8))
+        XCTAssertEqual(try Data(contentsOf: lib.appendingPathComponent("wine/x86_64-windows/nvngx.dll")), shim("DLSS shim"))
         let data = try Data(contentsOf: result.appendingPathComponent(PatchedAppRegistry.receiptPath))
         let json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
         let relative = try XCTUnwrap(json["gptkDirectory"] as? String)
@@ -183,7 +723,7 @@ final class StabilityTests: XCTestCase {
     @MainActor
     func testReaddingCrossOverAfterFirstLaunchClearsTheRejection() throws {
         let (app, kit) = try fixture()
-        let engine = PatchEngine()
+        let engine = PatchEngine(bottles: [])
         engine.selectedToolkit = kit
         engine.setCrossOver(app.url)
         XCTAssertTrue(engine.isReady)
@@ -245,6 +785,14 @@ final class StabilityTests: XCTestCase {
         for slot in mvkSlots(app.url) {
             XCTAssertFalse(fm.fileExists(atPath: slot.appendingPathExtension("stock").path), slot.path)
         }
+    }
+
+    func testMoltenVKMustCoverTheWholeOriginalSlot() throws {
+        let (app, _) = try fixture()
+        let thin = try moltenVKBuild(arch: "x86_64")
+        XCTAssertThrowsError(try PatchJob(request: request(app, nil, moltenVK: thin), log: { _ in }).run())
+        XCTAssertFalse(fm.fileExists(atPath: root.appendingPathComponent("Patched.app").path))
+        try assertSigned(app.url)
     }
 
     func testMoltenVKBuildForTheWrongArchitectureIsRefused() throws {
@@ -395,7 +943,7 @@ final class StabilityTests: XCTestCase {
     @MainActor
     func testChoosingUnchangedSurvivesARefreshAndRemovingABuildDoesNotPickAnother() async throws {
         let (_, kit) = try fixture()
-        let engine = PatchEngine()
+        let engine = PatchEngine(bottles: [])
         engine.toolkits = [kit]
         engine.selectToolkit(kit)
         XCTAssertNotNil(engine.selectedToolkit)
@@ -513,6 +1061,9 @@ final class StabilityTests: XCTestCase {
             .appendingPathComponent("external/D3DMetal.framework/Versions/A/Resources/Info.plist")
         try plist(["CFBundleShortVersionString": "3.0", "LSMinimumSystemVersion": "14.0"], at: info)
         let after = try XCTUnwrap(PatchedAppRegistry.read(result))
+        XCTAssertEqual(after.gptkVersion, "3.0")
+        XCTAssertTrue(after.carries.contains("3.0"))
+        XCTAssertEqual(PatchedAppRegistry.components(at: result).first?.detail, "3.0")
         XCTAssertTrue(after.patchReplaced, "the receipt says 4.0b2 and the app has 3.0")
     }
 
@@ -532,6 +1083,11 @@ final class StabilityTests: XCTestCase {
         XCTAssertFalse(D3DMetalVersion.isOlder("4.0b3", than: "4.0b2"))
         XCTAssertFalse(D3DMetalVersion.isOlder("4.0b2", than: "4.0b2"), "the same build is not a downgrade")
         XCTAssertFalse(D3DMetalVersion.isOlder("4.1", than: "4.0b3"))
+        XCTAssertFalse(D3DMetalVersion.isOlder("4.0", than: "4.0b4"))
+        XCTAssertTrue(D3DMetalVersion.isOlder("4.0b4", than: "4.0"))
+        XCTAssertEqual(D3DMetalVersion.compare("4.0", to: "4.0.0"), .orderedSame)
+        XCTAssertTrue(D3DMetalVersion.isOlder("4.0b9", than: "4.0b10"))
+        XCTAssertNil(D3DMetalVersion.compare("unknown", to: "4.0b4"))
     }
 
     @MainActor
@@ -540,15 +1096,30 @@ final class StabilityTests: XCTestCase {
         let (app, kit) = try fixture()
         let older = root.appendingPathComponent("older-toolkit")
         try payload(at: older, version: "2.0")
-        let engine = PatchEngine()
+        let engine = PatchEngine(bottles: [])
         engine.setCrossOver(app.url)
         engine.selectToolkit(Toolkit(version: "2.0", lib: older, importedAt: Date(), minimumOS: "14.0", sourceName: nil))
         let notice = try XCTUnwrap(engine.downgradeNotice)
         XCTAssertTrue(notice.contains("2.0") && notice.contains("3.0"), notice)
-
-        // A newer toolkit is not a downgrade.
+        XCTAssertTrue(engine.isReady)
+        engine.mode = .copy
+        engine.patch()
+        let review = try XCTUnwrap(engine.pendingDowngrade)
+        XCTAssertEqual(review.change?.installed, "3.0")
+        XCTAssertEqual(review.change?.candidate, "2.0")
+        XCTAssertTrue(review.message.contains("duplicate"))
+        XCTAssertFalse(engine.isRunning)
+        engine.pendingDowngrade = nil
+        XCTAssertEqual(app.installedD3DMetalVersion, "3.0")
+        engine.patch()
+        XCTAssertEqual(engine.pendingDowngrade, review)
         engine.selectToolkit(kit)
         XCTAssertNil(engine.downgradeNotice)
+        engine.confirmDowngrade(review)
+        XCTAssertNil(engine.pendingDowngrade)
+        XCTAssertFalse(engine.isRunning)
+        guard case .failed = engine.phase else { return XCTFail("Stale confirmation accepted") }
+        XCTAssertEqual(app.installedD3DMetalVersion, "3.0")
     }
 
     func testTheReceiptRecordsAVersionAPersonWouldRecognise() throws {
@@ -926,7 +1497,9 @@ final class StabilityTests: XCTestCase {
     @MainActor
     func testWindowStatesRenderAtUsableSizes() async throws {
         let (app, kit) = try fixture()
-        let engine = PatchEngine()
+        let conf = try write("[EnvironmentVariables]\n", "demo/cxbottle.conf")
+        let engine = PatchEngine(bottles: [.init(name: "Demo", conf: conf)])
+        engine.destination = .crossOver
         engine.setCrossOver(app.url)
         engine.selectedToolkit = kit
         engine.toolkits = [kit]
@@ -943,7 +1516,7 @@ final class StabilityTests: XCTestCase {
              "sourceCrossOverVersion": "26.2", "gptkD3DMetalVersion": "4.0b2", "dxmtVersion": "0.80",
              "moltenVKBuild": "standard", "environment": {}}
             """.utf8).write(to: patched.appendingPathComponent(PatchedAppRegistry.receiptPath))
-        let states: [(String, Phase)] = [("ready", .idle), ("with-builds", .idle), ("signing", .running(.signing)), ("error", .failed(failure)), ("success", .done(patched)), ("first-launch", .idle)]
+        let states: [(String, Phase)] = [("ready", .idle), ("with-builds", .idle), ("override", .idle), ("signing", .running(.signing)), ("error", .failed(failure)), ("success", .done(patched)), ("first-launch", .idle)]
         for (name, phase) in states {
             engine.phase = phase
             // The extra rows always show, so this case is ready with both builds chosen.
@@ -951,6 +1524,8 @@ final class StabilityTests: XCTestCase {
                 engine.selectedDXMT = try dxmtBuild("0.80")
                 engine.selectMoltenVK(try moltenVKBuild())
             }
+            try CXConfig.set(D3DMetalOverrides.key, to: name == "override" ? "/old/D3DMetal" : nil, in: conf)
+            engine.refreshFrameworkOverrides()
             if name == "first-launch" {
                 try quarantine(app.url, value: "0083;1234;Safari;")
                 engine.setCrossOver(app.url)
@@ -1011,7 +1586,7 @@ XCTAssertLessThan(size.height, 840, "\(name) exceeds a typical laptop display he
     @MainActor
     func testBusyEngineRejectsInputsAndAnotherPatch() async throws {
         let (app, kit) = try fixture()
-        let engine = PatchEngine()
+        let engine = PatchEngine(bottles: [])
         engine.setCrossOver(app.url)
         engine.selectedToolkit = kit
         XCTAssertTrue(engine.isReady)
@@ -1063,8 +1638,9 @@ XCTAssertLessThan(size.height, 840, "\(name) exceeds a typical laptop display he
         let info = D3DMetalInfo.read(inLib: lib)
         let kit = Toolkit(version: try XCTUnwrap(info.version), lib: lib, importedAt: Date(), minimumOS: info.minimumOS, sourceName: nil)
         let before = try Data(contentsOf: app.globalConfig)
-        let job = request(app, kit)
+        let job = request(app, kit, graphics: GraphicsSettings())
         let result = try PatchJob(request: job, log: { print($0) }).run()
+        XCTAssertEqual(try Data(contentsOf: CrossOverBundle(url: result).globalConfig), before)
         try assertSigned(result)
         try assertSigned(app.url)
         XCTAssertEqual(try Data(contentsOf: app.globalConfig), before)
@@ -1072,7 +1648,16 @@ XCTAssertLessThan(size.height, 840, "\(name) exceeds a typical laptop display he
         try assertSigned(result)
         let patched = try CrossOverBundle(url: result)
         XCTAssertEqual(patched.version, app.version)
-        let repatched = try PatchJob(request: request(patched, kit, mode: .inPlace), log: { print($0) }).run()
+        let beforeLib = try app.gptkDirectory(), afterLib = try patched.gptkDirectory()
+        let beforeArch = Set(MoltenVKLibrary.architectures(of: beforeLib.appendingPathComponent(D3DMetalSafety.framework)))
+        let afterArch = Set(MoltenVKLibrary.architectures(of: afterLib.appendingPathComponent(D3DMetalSafety.framework)))
+        XCTAssertTrue(beforeArch.isSubset(of: afterArch))
+        for sub in ["wine/aarch64-windows", "wine/aarch64-unix"] {
+            for name in (try? fm.contentsOfDirectory(atPath: beforeLib.appendingPathComponent(sub).path)) ?? [] {
+                XCTAssertTrue(fm.fileExists(atPath: afterLib.appendingPathComponent(sub).appendingPathComponent(name).path), name)
+            }
+        }
+        let repatched = try PatchJob(request: request(patched, kit, mode: .inPlace, graphics: GraphicsSettings()), log: { print($0) }).run()
         try assertSigned(repatched)
         if let output = env["GPTKPATCHER_TEST_OUTPUT"] {
             // Retain an explicitly requested integration artifact for manual launch checks.
@@ -1176,7 +1761,27 @@ extension StabilityTests {
         let wine = "runners/crossover-\(name)/CrossOver/lib/wine/x86_64-unix/wine"
         _ = try write("notproton's", wine)
         _ = try write(original, wine + ".notproton-orig")
+        try fm.createDirectory(at: root.appendingPathComponent("runners/crossover-\(name)/CrossOver/lib64"), withIntermediateDirectories: true)
         return root.appendingPathComponent("runners/crossover-\(name)/CrossOver")
+    }
+
+    func testRunnerSyncRequiresApprovalForANewerNotProtonToolkit() throws {
+        let (app, kit) = try fixture()
+        let copy = try runner(app.build)
+        let newer = copy.appendingPathComponent("lib64/apple_gptk")
+        try payload(at: newer, version: "4.0b4")
+        let result = try PatchJob(request: request(app, kit, mode: .inPlace), log: { _ in }).run()
+        XCTAssertThrowsError(try NotProton.update(from: result, in: root.appendingPathComponent("runners"), isRunning: { _ in false })) { error in
+            XCTAssertTrue(error.localizedDescription.contains("downgrade"), error.localizedDescription)
+        }
+        XCTAssertEqual(D3DMetalInfo.read(inLib: newer).version, "4.0b4")
+        XCTAssertFalse(FileSafety.exists(copy.appendingPathComponent(PatchedAppRegistry.receiptName)))
+        let linked = try CrossOverBundle(url: result)
+        let directory = root.appendingPathComponent("runners")
+        let approvals = NotProton.downgrades(try linked.gptkDirectory(), for: linked, in: directory)
+        XCTAssertEqual(approvals.count, 1)
+        XCTAssertTrue(try NotProton.update(from: result, in: directory, approved: approvals, isRunning: { _ in false }))
+        XCTAssertEqual(D3DMetalInfo.read(inLib: newer).version, kit.version)
     }
 
     func testNotProtonsCopyIsFoundByTheLoaderNotTheVersionNumber() throws {
@@ -1193,6 +1798,7 @@ extension StabilityTests {
     func testAPatchReachesNotProtonsCopyAndLeavesItsOwnFilesAlone() throws {
         let (app, kit) = try fixture()
         let copy = try runner(app.build)
+        try payload(at: copy.appendingPathComponent("lib64/apple_gptk"), version: "3.0")
         _ = try write("stale", "runners/crossover-\(app.build)/CrossOver/lib64/apple_gptk/old")
         let other = try runner("\(app.build)-fex", original: "another loader")
         let runners = root.appendingPathComponent("runners")
@@ -1333,7 +1939,7 @@ extension StabilityTests {
         XCTAssertNil(app.installedDXMTVersion, "no tag in it")
         let dll = app.sharedSupport.appendingPathComponent("lib/dxmt/x86_64-windows/d3d11.dll")
         try Data("junk\0v0.72-25-gf35d839\0more".utf8).write(to: dll)
-        XCTAssertEqual(app.installedDXMTVersion, "0.72")
+        XCTAssertEqual(app.installedDXMTVersion, "0.72-25-gf35d839")
         try Data("junk\0v0.80\0more".utf8).write(to: dll)
         XCTAssertEqual(app.installedDXMTVersion, "0.80")
     }
@@ -1432,7 +2038,7 @@ extension StabilityTests {
 
     @MainActor func testMoltenVKSetupIsReadWhateverOrderTheOptionsAreIn() throws {
         defer { UserDefaults.standard.removeObject(forKey: "destination") }
-        let engine = PatchEngine()
+        let engine = PatchEngine(bottles: [])
         let build = try XCTUnwrap(MoltenVKLibrary.known(for: "standard"))
         let doom = Steam.Game(id: "379720", name: "DOOM")
         engine.steamGames = [doom]
@@ -1600,6 +2206,26 @@ extension StabilityTests {
         let dir = dxvkDir(result).appendingPathComponent("x86_64-windows")
         XCTAssertEqual(try fm.contentsOfDirectory(atPath: dir.path).sorted(), ["d3d11.dll", "dxgi.dll"],
                        "CrossOver's 1.x d3d10.dll would not work with it; Wine's own does")
+    }
+
+    func testStockDXVK1103NeedsFillModeEvenThoughItRunsOnMoltenVK() throws {
+        let (app, _) = try fixture()
+        try addStockDXVK(to: app)
+        let dll = dxvkDir(app.url).appendingPathComponent("x86_64-windows/d3d11.dll")
+        try Data("cxaddon-1.10.3-1-25-g737aacd\0Failed to create Vulkan 1.1 instance".utf8).write(to: dll)
+        try Shell.check("/usr/bin/codesign", ["--force", "--sign", "-", app.url.path])
+        XCTAssertFalse(app.hasDXVK2)
+        XCTAssertTrue(app.dxvkNeedsFillModeNonSolid)
+        var (kk, support) = try kosmicKrisp()
+        kk.runsDXVK2 = false
+        var job = request(app, nil, mode: .inPlace)
+        job.kosmicKrisp = kk
+        job.kosmicKrispSupport = support
+        XCTAssertThrowsError(try PatchJob(request: job, log: { _ in }).run()) { error in
+            XCTAssertTrue(error.localizedDescription.contains("fillModeNonSolid"), error.localizedDescription)
+        }
+        XCTAssertFalse(app.hasKosmicKrisp)
+        try assertSigned(app.url)
     }
 
     func testSikarugirDXVKRunsOnAKosmicKrispWithoutFillModeNonSolid() throws {

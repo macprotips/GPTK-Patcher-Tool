@@ -126,11 +126,33 @@ enum GPTKSource {
 }
 
 enum D3DMetalVersion {
-    /// Compares D3DMetal version strings such as "3.0", "4.0b2" and "4.0b3". Numeric comparison
-    /// orders the beta suffixes correctly, and anything unparseable compares equal rather than
-    /// guessing.
+    /// A final release follows its betas; numeric string comparison gets that case backwards.
+    static func compare(_ candidate: String, to installed: String) -> ComparisonResult? {
+        func parts(_ value: String) -> (numbers: [Int], beta: Int?)? {
+            guard value.range(of: #"^[0-9]+(?:\.[0-9]+)*(?:b[0-9]+)?$"#, options: .regularExpression) != nil else { return nil }
+            let pieces = value.split(separator: "b")
+            let numbers = pieces[0].split(separator: ".").compactMap { Int($0) }
+            guard numbers.count == pieces[0].split(separator: ".").count else { return nil }
+            let beta = pieces.count == 2 ? Int(pieces[1]) : nil
+            guard pieces.count == 1 || beta != nil else { return nil }
+            return (numbers, beta)
+        }
+        guard let a = parts(candidate), let b = parts(installed) else { return nil }
+        for i in 0..<max(a.numbers.count, b.numbers.count) {
+            let x = i < a.numbers.count ? a.numbers[i] : 0
+            let y = i < b.numbers.count ? b.numbers[i] : 0
+            if x != y { return x < y ? .orderedAscending : .orderedDescending }
+        }
+        switch (a.beta, b.beta) {
+        case (nil, nil): return .orderedSame
+        case (nil, _): return .orderedDescending
+        case (_, nil): return .orderedAscending
+        case let (x?, y?): return x == y ? .orderedSame : x < y ? .orderedAscending : .orderedDescending
+        }
+    }
+
     static func isOlder(_ candidate: String, than installed: String) -> Bool {
-        candidate.compare(installed, options: .numeric) == .orderedAscending
+        compare(candidate, to: installed) == .orderedAscending
     }
 }
 

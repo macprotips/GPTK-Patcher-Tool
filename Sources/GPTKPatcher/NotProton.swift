@@ -136,11 +136,39 @@ enum NotProton {
         }
     }
 
+    /// A linked runner can be ahead of its source app. Never infer permission
+    /// to replace that version from approval for a different installation.
+    private static func toolkitTargets(for app: CrossOverBundle, in directory: URL) -> [URL] {
+        guard let current = try? app.gptkDirectory() else { return [] }
+        let parent = current.deletingLastPathComponent().lastPathComponent
+        return runners(for: app.url, in: directory).map {
+            $0.appendingPathComponent(parent + "/apple_gptk")
+        }.filter(FileSafety.exists)
+    }
+
+    static func downgrades(_ lib: URL, for app: CrossOverBundle, in directory: URL = runnersDirectory) -> [URL: D3DMetalSafety.Downgrade] {
+        var changes: [URL: D3DMetalSafety.Downgrade] = [:]
+        for target in toolkitTargets(for: app, in: directory) {
+            changes[target.standardizedFileURL] = D3DMetalSafety.Downgrade(lib, replacing: target)
+        }
+        return changes
+    }
+
+    static func checkToolkit(_ lib: URL, for app: CrossOverBundle, in directory: URL = runnersDirectory,
+                             approved: [URL: D3DMetalSafety.Downgrade]) throws {
+        for target in toolkitTargets(for: app, in: directory) {
+            if let issue = D3DMetalSafety.replacementIssue(lib, replacing: target, approved: approved[target.standardizedFileURL]) {
+                throw PatchError.io("NotProton’s copy was left unchanged. " + issue)
+            }
+        }
+    }
+
     /// Copies what a patch put in `app` into NotProton's copies of it, leaving what NotProton
     /// patched there alone. Runs under NotProton's installation lock and is refused while a game
     /// is running. Every file is copied before any is swapped, and a failed swap puts back the
     /// ones already made. False when NotProton has no copy.
     static func update(from app: URL, in directory: URL = runnersDirectory,
+                       approved: [URL: D3DMetalSafety.Downgrade] = [:],
                        isRunning: (URL) -> Bool = NotProton.isRunning) throws -> Bool {
         let fm = FileManager.default
         let source = app.appendingPathComponent(sharedSupport)
@@ -179,6 +207,17 @@ enum NotProton {
                 let target = runner.appendingPathComponent(item)
                 try FileSafety.requireContained(target, in: runner)
                 let folder = target.deletingLastPathComponent()
+                if item == "lib/apple_gptk" || item == "lib64/apple_gptk" {
+                    let replacement = source.appendingPathComponent(item)
+                    try FileSafety.requireContained(replacement, in: source)
+                    try GPTKSource.validateLib(replacement)
+                    guard fm.isDirectory(folder) else {
+                        throw PatchError.io("NotProton’s toolkit folder does not match this CrossOver. Reinstall the runner in NotProton.")
+                    }
+                    if FileSafety.exists(target), let issue = D3DMetalSafety.replacementIssue(replacement, replacing: target, approved: approved[target.standardizedFileURL]) {
+                        throw PatchError.io("NotProton’s copy was left unchanged. " + issue)
+                    }
+                }
                 let old = folder.appendingPathComponent(".\(target.lastPathComponent).old")
                 guard FileSafety.exists(source.appendingPathComponent(item)) else {
                     if kosmicKrispItems.contains(item), hadKosmicKrisp, FileSafety.exists(target) {
@@ -192,6 +231,12 @@ enum NotProton {
                 try? fm.removeItem(at: staged)
                 swaps.append(Swap(staged: staged, target: target, old: old))
                 try fm.copyItem(at: source.appendingPathComponent(item), to: staged)
+                if item == "lib/apple_gptk" || item == "lib64/apple_gptk" {
+                    try GPTKSource.validateLib(staged)
+                    if FileSafety.exists(target), let issue = D3DMetalSafety.replacementIssue(staged, replacing: target, approved: approved[target.standardizedFileURL]) {
+                        throw PatchError.io("NotProton’s copy was left unchanged. " + issue)
+                    }
+                }
                 // As NotProton does to what it copies.
                 for marker in ["com.apple.quarantine", "com.apple.provenance"] {
                     _ = try? Shell.run("/usr/bin/xattr", ["-r", "-d", marker, staged.path])

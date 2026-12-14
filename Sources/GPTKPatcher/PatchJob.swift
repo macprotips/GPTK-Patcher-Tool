@@ -33,6 +33,12 @@ struct PatchRequest: Sendable {
     let replaceExisting: Bool
     let graphics: GraphicsSettings
     let bottles: [BottleEnv.Bottle]
+    /// Nil discovers local bottles at execution time. Tests supply isolated bottles here.
+    var bottlesToInspect: [BottleEnv.Bottle]? = nil
+    var forNotProton = false
+    var keptOverrides = Set<D3DMetalOverrides.Entry>()
+    var approvedDowngrade: D3DMetalSafety.Downgrade?
+    var approvedRunners: [URL: D3DMetalSafety.Downgrade] = [:]
 }
 
 struct PatchReceipt: Codable {
@@ -117,6 +123,11 @@ struct PatchJob {
     func run() throws -> URL {
         let lock = try OperationLock()
         defer { lock.unlock() }
+        // Hold the same locks as CrossOver through commit or rollback. A conversion
+        // must never race a CLI settings write or restoration of cxbottle.conf.
+        let writesSettings = request.graphics.assignments.contains { $0.value != nil } || request.moltenVK != nil
+        let bottleLocks = try writesSettings ? request.bottles.map { try BottleConfigLock(config: $0.conf) } : []
+        defer { withExtendedLifetime(bottleLocks) {} }
         let backup = try FileBackup()
         var createdCopy: URL?
         var replacedCopy: (original: URL, trashed: URL)?
@@ -154,8 +165,7 @@ struct PatchJob {
         log("\(src.displayVersion) (build \(src.build)) at \(src.url.path)")
         if request.mode == .copy { try Self.validateDestination(request.destination, source: src.url) }
         else { try src.requireNotRunning() }
-        if src.hasARM64Wine { log("This build has ARM64 Wine too; the toolkit's D3DMetal only serves Intel (x86_64) bottles.") }
-        if let stock = src.installedD3DMetalVersion { log("Stock D3DMetal in that build: \(stock)") }
+        if let stock = src.installedD3DMetalVersion { log("Bundled D3DMetal before patch: \(stock)") }
         log("Graphics settings: \(request.graphics.summary)")
 
         // 1. Make sure the stored toolkit is intact before touching anything.
@@ -165,6 +175,7 @@ struct PatchJob {
                 || request.dxvk != nil || request.kosmicKrisp != nil else {
             throw PatchError.io("Nothing to install: choose a Game Porting Toolkit, DXMT, DXVK or a Vulkan driver.")
         }
+        if request.kosmicKrisp != nil, let issue = src.kosmicKrispLayoutIssue { throw PatchError.io(issue) }
         if let build = request.dxvk, !build.runsOnMoltenVK, request.kosmicKrisp == nil,
            request.moltenVK != nil || !src.hasKosmicKrisp {
             throw PatchError.io("\(build.displayName) needs KosmicKrisp, and this CrossOver would only have MoltenVK. Choose KosmicKrisp in the Vulkan menu too, or a DXVK 1.x build.")
@@ -175,7 +186,7 @@ struct PatchJob {
             let hasFillMode = request.kosmicKrisp.map(\.runsDXVK2)
                 ?? (request.moltenVK == nil ? previousReceipt?.kosmicKrispRunsDXVK2 : nil)
             if hasFillMode == false {
-                throw PatchError.io("\(request.kosmicKrisp?.displayName ?? "This CrossOver's KosmicKrisp") lacks fillModeNonSolid, which \(request.dxvk?.displayName ?? "its DXVK") needs. Use a DXVK build from Sikarugir-App/dxvk or DXVK 1.x, or a KosmicKrisp build with fillModeNonSolid.")
+                throw PatchError.io("\(request.kosmicKrisp?.displayName ?? "This CrossOver's KosmicKrisp") lacks fillModeNonSolid, which \(request.dxvk?.displayName ?? "its DXVK") needs. Use a compatible Sikarugir DXVK build or a KosmicKrisp build with fillModeNonSolid.")
             }
         }
         // Taking KosmicKrisp out would leave a DXVK 2.x already in here with no driver it runs on.
@@ -187,6 +198,16 @@ struct PatchJob {
             try GPTKSource.validateLib(toolkit.lib)
             guard FileSafety.isSafeComponent(toolkit.version) else { throw PatchError.notGPTK("invalid version") }
             if let issue = toolkit.compatibilityIssue { throw PatchError.io(issue) }
+            if let issue = D3DMetalSafety.replacementIssue(toolkit.lib, replacing: try src.gptkDirectory(), approved: request.approvedDowngrade) {
+                throw PatchError.io(issue)
+            }
+            if request.forNotProton {
+                try NotProton.checkToolkit(toolkit.lib, for: src, approved: request.approvedRunners)
+            }
+            if let change = request.approvedDowngrade {
+                log("Confirmed GPTK downgrade from \(change.installed) to \(change.candidate).")
+            }
+            try requireBundledFramework(in: src)
             let version = D3DMetalInfo.read(inLib: toolkit.lib).version ?? toolkit.version
             log("Toolkit: GPTK \(toolkit.version) (D3DMetal \(version)) from the library")
             guard FileSafety.isSafeComponent(version) else { throw PatchError.notGPTK("invalid D3DMetal version") }
@@ -235,7 +256,7 @@ struct PatchJob {
         try FileSafety.requireContained(stockBackup, in: dst)
         log("GPTK directory: \(gptkDir.path)")
         if fm.isDirectory(gptkDir.deletingLastPathComponent().appendingPathComponent("apple_gptk3")) {
-            log("This build also bundles GPTK 3 (apple_gptk3). It is left alone; bottles set to D3DMetal 3 (CX_GRAPHICS_BACKEND_VERSION=3) keep using it, all others use the patched toolkit.")
+            log("Preserved apple_gptk3. Intel bottles requesting D3DMetal 3 can still load it. ARM64 bottles may fall back to Wine.")
         }
         if fm.fileExists(atPath: stockBackup.path) {
             // Patched before: the real stock is already backed up and the current folder is an
@@ -268,9 +289,12 @@ struct PatchJob {
         reportMissingWineFiles(stock: stockBackup, new: gptkDir)
         aliases = try createNvngxAliases(in: gptkDir)
         if aliases.isEmpty {
-            log("Warning: no \(aliasPrefix)* files were found, so no nvngx aliases were created.")
+            log("No additional nvngx aliases were created.")
         }
         try verify(gptkDir: gptkDir, expectAliases: !aliases.isEmpty)
+        if let issue = D3DMetalSafety.replacementIssue(gptkDir, replacing: outerPreviousPatch ?? stockBackup, approved: request.approvedDowngrade) {
+            throw PatchError.io(issue)
+        }
         outerGptkDir = gptkDir
         outerStockBackup = stockBackup
         }
@@ -343,7 +367,7 @@ struct PatchJob {
         let toolkitSource: String? = request.toolkit?.sourceName ?? previous?.toolkitSource
         let toolkitPath: String? = request.toolkit?.lib.path ?? previous?.toolkitPath
         let gptkVersion: String? = installedVersion ?? previous?.gptkD3DMetalVersion
-        let carriedAliases: [String] = aliases.isEmpty ? (previous?.dlssAliases ?? []) : aliases
+        let carriedAliases = request.toolkit == nil ? (previous?.dlssAliases ?? []) : aliases
         // A build counts only if it went in: a CrossOver without the slot for it is skipped.
         let dxmt = dxmtStock == nil ? nil : request.dxmt
         let moltenVK = moltenVKSlots.isEmpty ? nil : request.moltenVK
@@ -396,7 +420,7 @@ struct PatchJob {
         try? fm.setAttributes([.modificationDate: Date()], ofItemAtPath: dst.path)
 
         // 8. Environment: app-wide in the copy's etc/CrossOver.conf, then per bottle on top.
-        if settings.storeInCopy {
+        if settings.storeInCopy && !environment.isEmpty {
             let conf = copy.globalConfig
             try FileSafety.requireContained(conf, in: dst)
             if fm.fileExists(atPath: conf.path) {
@@ -405,7 +429,7 @@ struct PatchJob {
                 let changes = try settings.apply(to: conf)
                 log("App-wide settings: \(settings.describe(changes)) in etc/CrossOver.conf")
             } else {
-                throw PatchError.io("CrossOver.conf is missing. DLSS settings cannot be installed. Use a fresh CrossOver download.")
+                throw PatchError.io("CrossOver.conf is missing. Graphics settings cannot be saved. Use a fresh CrossOver download.")
             }
         }
         // Read by the switch: on for every game in a CrossOver patched for itself whenever it has
@@ -421,7 +445,7 @@ struct PatchJob {
                 log(everyGame ? "Every game in this CrossOver now uses KosmicKrisp." : "Games use MoltenVK again.")
             }
         }
-        for bottle in request.bottles {
+        for bottle in request.bottles where !environment.isEmpty {
             try token.checkpoint()
             try backup.capture(bottle.conf)
             try backup.capture(bottle.conf.appendingPathExtension("gptkpatcher.bak"))
@@ -429,6 +453,8 @@ struct PatchJob {
             log("Bottle “\(bottle.name)”: \(settings.describe(changes)) in cxbottle.conf")
         }
 
+        // Another app may have edited bottle settings while the copy was being made.
+        if request.toolkit != nil { try requireBundledFramework(in: copy) }
         onStep(.signing)
         // Repatching's temporary backup is inside the bundle: remove it before sealing, but
         // keep it in the transaction directory until success so signing can still roll back.
@@ -621,18 +647,18 @@ struct PatchJob {
             log("Warning: this CrossOver has no libMoltenVK.dylib, so MoltenVK was skipped.")
             return []
         }
-        let supplied = Set(build.architectures)
+        let supplied = Set(MoltenVKLibrary.architectures(of: build.dylib))
         var relative: [String] = []
 
         for slot in slots {
             try token.checkpoint()
-            let needed = MoltenVKLibrary.architectures(of: slot)
-            if !needed.isEmpty, supplied.isDisjoint(with: needed) {
-                log("Skipped \(slot.lastPathComponent) in \(slot.deletingLastPathComponent().lastPathComponent): it needs \(needed.joined(separator: " or ")) and this build has \(build.architectures.joined(separator: ", ")).")
-                continue
-            }
             let stock = slot.appendingPathExtension("stock")
             try FileSafety.requireContained(stock, in: bundle)
+            let needed = MoltenVKLibrary.architectures(of: FileSafety.exists(stock) ? stock : slot)
+            guard !needed.isEmpty, Set(needed).isSubset(of: supplied) else {
+                log("Skipped \(slot.deletingLastPathComponent().lastPathComponent)/libMoltenVK.dylib. Required architectures: \(needed.joined(separator: ", ")). Available: \(supplied.sorted().joined(separator: ", ")).")
+                continue
+            }
             // The job's backup holds what this slot has right now, the stock library or the build
             // an earlier patch put there, so a failure anywhere later puts that exact file back
             // instead of dropping to stock. Capturing the .stock path too removes one made here.
@@ -644,13 +670,16 @@ struct PatchJob {
             }
             try fm.removeItem(at: slot)
             try fm.copyItem(at: build.dylib, to: slot)
+            guard Set(needed).isSubset(of: Set(MoltenVKLibrary.architectures(of: slot))) else {
+                throw PatchError.io("The installed MoltenVK is missing a required architecture.")
+            }
             try Shell.check("/bin/chmod", ["755", slot.path], token: token)
             relative.append(String(slot.path.dropFirst(bundle.path.count + 1)))
             log("Installed MoltenVK \u{201C}\(build.name)\u{201D} into \(slot.deletingLastPathComponent().lastPathComponent)/")
         }
 
         guard !relative.isEmpty else {
-            throw PatchError.io("This MoltenVK build is \(build.architectures.joined(separator: ", ")) only, which does not match this CrossOver's Vulkan library. Use a build made for this CrossOver.")
+            throw PatchError.io("This MoltenVK build does not match the required architectures. Use a build made for this CrossOver.")
         }
         try Quarantine.strip(under: bundle, token: token)
         return relative
@@ -836,13 +865,13 @@ struct PatchJob {
         }
     }
 
-    /// CrossOver ships loose helpers next to D3DMetal.framework (for example libd3dshared.dylib).
+    /// Preserve loose helpers beside D3DMetal.framework. The toolkit must supply its own loader.
     /// If a toolkit build doesn't include one of them, bring the stock file along rather than break the loader.
     private func carryOverLooseExternalFiles(stock: URL, new: URL) throws {
         let stockExternal = stock.appendingPathComponent("external")
         let newExternal = new.appendingPathComponent("external")
         guard let items = try? fm.contentsOfDirectory(atPath: stockExternal.path) else { return }
-        for name in items where !name.hasPrefix(".") {
+        for name in items where !name.hasPrefix(".") && name != "libd3dshared.dylib" {
             let target = newExternal.appendingPathComponent(name)
             guard !fm.fileExists(atPath: target.path) else { continue }
             try fm.copyItem(at: stockExternal.appendingPathComponent(name), to: target)
@@ -850,8 +879,28 @@ struct PatchJob {
         }
     }
 
+    private func requireBundledFramework(in app: CrossOverBundle) throws {
+        var overrides = try D3DMetalOverrides.scan(app: app,
+            bottles: request.bottlesToInspect, forNotProton: request.forNotProton)
+        if !request.bottles.isEmpty, !request.forNotProton {
+            overrides += try D3DMetalOverrides.scan(app: app, bottles: request.bottles, environment: [:])
+        }
+        let blocking = overrides.filter { $0.blocksPatch(keeping: request.keptOverrides) }
+        for entry in overrides where !entry.blocksPatch(keeping: request.keptOverrides) {
+            let key = entry.versionSelection ? D3DMetalOverrides.versionKey : D3DMetalOverrides.key
+            log("\(entry.label) retains \(key). Games may use a different D3DMetal version.")
+        }
+        if !blocking.isEmpty {
+            throw PatchError.io("A custom D3DMetal framework can bypass the toolkit being installed. Review the override before patching. Found in: "
+                + blocking.map { entry in
+                    "\(entry.label) (\(entry.config?.path ?? "launch environment"))"
+                        + (entry.compatibilityWarning.map { " " + $0 } ?? "")
+                }.joined(separator: "; "))
+        }
+    }
+
     private func reportMissingWineFiles(stock: URL, new: URL) {
-        for sub in ["wine/x86_64-windows", "wine/x86_64-unix"] {
+        for sub in ["wine/x86_64-windows", "wine/x86_64-unix", "wine/aarch64-windows", "wine/aarch64-unix"] {
             let before = Set((try? fm.contentsOfDirectory(atPath: stock.appendingPathComponent(sub).path)) ?? [])
             let after = Set((try? fm.contentsOfDirectory(atPath: new.appendingPathComponent(sub).path)) ?? [])
             let missing = before.subtracting(after).filter { !$0.hasPrefix(".") && !$0.hasPrefix("nvngx.") }.sorted()
@@ -865,13 +914,13 @@ struct PatchJob {
     /// so provide copies under that name while leaving the originals in place.
     private func createNvngxAliases(in gptkDir: URL) throws -> [String] {
         var created: [String] = []
-        for sub in ["wine/x86_64-windows", "wine/x86_64-unix"] {
+        for sub in ["wine/x86_64-windows", "wine/x86_64-unix", "wine/aarch64-windows", "wine/aarch64-unix"] {
             let dir = gptkDir.appendingPathComponent(sub)
             guard let items = try? fm.contentsOfDirectory(atPath: dir.path) else { continue }
             for name in items.sorted() where name.hasPrefix(aliasPrefix) {
                 let alias = "nvngx." + name.dropFirst(aliasPrefix.count)
                 let target = dir.appendingPathComponent(alias)
-                if fm.fileExists(atPath: target.path) { try fm.removeItem(at: target) }
+                if FileSafety.exists(target) { continue }
                 try fm.copyItem(at: dir.appendingPathComponent(name), to: target)
                 created.append("\(sub)/\(alias)")
                 log("DLSS: \(sub)/\(name) → \(alias)")

@@ -20,7 +20,7 @@ struct PatchedAppRow: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                 if app.patchReplaced {
-                    Text("A CrossOver update removed the patch. Patch it again.")
+                    Text("The app changed. Bundled D3DMetal \(app.gptkVersion).")
                         .font(.caption)
                         .foregroundStyle(.orange)
                         .fixedSize(horizontal: false, vertical: true)

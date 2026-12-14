@@ -99,12 +99,12 @@ struct ComponentRow<Choices: View>: View {
 
 /// "Current 0.72 → 0.80 · Needs KosmicKrisp": what the CrossOver has, what the patch changes it to,
 /// then what that means. What the component is for when none of it is known yet.
-private func detailLine(now: String?, next: String? = nil, note: String? = nil, purpose: String) -> String {
+private func detailLine(now: String?, next: String? = nil, note: String? = nil, purpose: String, currentLabel: String = "Current") -> String {
     var change: String?
     switch (now, next) {
-    case let (now?, next?) where now == next: change = "Current \(now) · Already installed"
-    case let (now?, next?): change = "Current \(now) → \(next)"
-    case let (now?, nil): change = "Current \(now)"
+    case let (now?, next?) where now == next: change = "\(currentLabel) \(now) · Already installed"
+    case let (now?, next?): change = "\(currentLabel) \(now) → \(next)"
+    case let (now?, nil): change = "\(currentLabel) \(now)"
     case let (nil, next?): change = "Installs \(next)"
     case (nil, nil): change = nil
     }
@@ -128,7 +128,7 @@ struct ToolkitRow: View {
         ComponentRow(engine: engine, name: "Game Porting Toolkit", glyphSymbol: "gamecontroller.fill",
                      choice: engine.selectedToolkit?.displayName, detail: detail,
                      error: error, onDismissError: engine.dismissToolkitError,
-                     warning: engine.downgradeNotice ?? engine.compatibilityIssue,
+                     warning: engine.compatibilityIssue ?? engine.downgradeNotice,
                      importing: engine.importingImage != nil && error == nil,
                      hasBuilds: !engine.toolkits.isEmpty, addTitle: "Add Toolkit…", onAdd: add) {
             Picker("Toolkit", selection: Binding(get: { engine.selectedToolkit },
@@ -149,9 +149,9 @@ struct ToolkitRow: View {
     private var detail: String {
         if engine.toolkits.isEmpty, engine.installedD3DMetal == nil { return "Drop the toolkit .dmg here" }
         let next = engine.selectedToolkit.map { "D3DMetal " + (D3DMetalInfo.read(inLib: $0.lib).version ?? $0.version) }
-        let note = engine.selectedToolkit?.minimumOS.flatMap { next == engine.installedD3DMetal.map { "D3DMetal \($0)" } ? nil : "macOS \($0)+" }
+        let note = engine.selectedToolkit?.requiredOS.flatMap { next == engine.installedD3DMetal.map { "D3DMetal \($0)" } ? nil : "macOS \($0)+" }
         return detailLine(now: engine.installedD3DMetal.map { "D3DMetal \($0)" }, next: next, note: note,
-                          purpose: "Apple's D3DMetal, for DirectX 11 and 12")
+                          purpose: "Apple's D3DMetal, for DirectX 11 and 12", currentLabel: "Bundled")
     }
 
     private var error: String? {
@@ -167,12 +167,20 @@ struct ToolkitRow: View {
 struct DXMTRow: View {
     @Bindable var engine: PatchEngine
 
+    private var dxmtScope: String? {
+        guard let build = engine.selectedDXMT, let app = engine.crossOver, app.hasARM64Wine,
+              FileManager.default.isDirectory(app.sharedSupport.appendingPathComponent("lib/dxmt/aarch64-windows")),
+              !FileManager.default.isDirectory(build.path.appendingPathComponent("aarch64-windows")) else { return nil }
+        return "Intel bottles get this DXMT build. ARM64 bottles keep CrossOver’s bundled DXMT."
+    }
+
     var body: some View {
         ComponentRow(engine: engine, name: "DXMT", beta: true, glyphText: "DX\nMT",
                      choice: engine.selectedDXMT?.displayName,
                      detail: engine.dxmtBuilds.isEmpty && engine.installedDXMT == nil ? "Drop a DXMT release here"
                          : detailLine(now: engine.installedDXMT, next: engine.selectedDXMT?.version, purpose: "DirectX 10 and 11 on Metal"),
                      error: error, onDismissError: { engine.dxmtStatus = engine.selectedDXMT.map { .ok($0.version) } ?? .empty },
+                     warning: dxmtScope,
                      importing: engine.importingDXMT != nil,
                      hasBuilds: !engine.dxmtBuilds.isEmpty, addTitle: "Add DXMT Release…", onAdd: add) {
             Picker("DXMT", selection: Binding(get: { engine.selectedDXMT },
@@ -204,11 +212,17 @@ struct DXMTRow: View {
 struct DXVKRow: View {
     @Bindable var engine: PatchEngine
 
+    private var dxvkScope: String? {
+        guard let build = engine.selectedDXVK, engine.crossOver?.hasARM64Wine == true,
+              !FileManager.default.isDirectory(build.path.appendingPathComponent("aarch64-windows")) else { return nil }
+        return "This DXVK build targets Intel bottles. ARM64 bottles may use WineD3D instead."
+    }
+
     var body: some View {
         ComponentRow(engine: engine, name: "DXVK", beta: true, glyphText: "DX\nVK",
                      choice: engine.selectedDXVK?.displayName, detail: detail,
                      error: error, onDismissError: { engine.dxvkStatus = engine.selectedDXVK.map { .ok($0.name) } ?? .empty },
-                     warning: engine.dxvkIssue ?? engine.dxvkPerGameNote,
+                     warning: engine.dxvkIssue ?? engine.dxvkPerGameNote ?? dxvkScope,
                      importing: engine.importingDXVK != nil,
                      hasBuilds: !engine.dxvkBuilds.isEmpty, addTitle: "Add DXVK Release…", onAdd: add) {
             Picker("DXVK", selection: Binding(get: { engine.selectedDXVK },
@@ -298,7 +312,7 @@ struct VulkanRow: View {
         var note: String?
         if let build = engine.selectedKosmicKrisp {
             note = (engine.forNotProton ? "Turned on per game" : "Every game uses it")
-                + (build.runsDXVK2 == false ? " · Runs DXVK 1.x and Sikarugir's DXVK" : "")
+                + (build.runsDXVK2 == false ? " · No fillModeNonSolid support" : "")
         } else if let games = engine.selectedMoltenVK?.catalogue?.games {
             note = "For " + games.components(separatedBy: " · ").formatted(.list(type: .and))
         }

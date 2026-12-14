@@ -63,7 +63,8 @@ struct PatchedAppSettings: View {
                         Text("All Bottles").tag(Scope.allBottles)
                         if !bottles.isEmpty { Divider() }
                         ForEach(bottles) { bottle in
-                            Text(bottle.name).tag(Scope.bottle(bottle))
+                            Text(bottles.filter { $0.name == bottle.name }.count > 1
+                                ? bottle.conf.deletingLastPathComponent().path : bottle.name).tag(Scope.bottle(bottle))
                         }
                     }
                     .labelsHidden()
@@ -203,8 +204,9 @@ struct PatchedAppSettings: View {
         .padding(24)
         .frame(width: 400)
         .onAppear {
-            bottles = BottleEnv.listBottles()
             load()
+            do { bottles = try BottleEnv.editableBottles(app: CrossOverBundle(url: app.url)) }
+            catch { self.error = error.localizedDescription }
         }
         .onChange(of: scope) { _, _ in load() }
         .confirmationDialog(quitTitle, isPresented: $confirmQuit, titleVisibility: .visible) {

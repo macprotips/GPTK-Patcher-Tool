@@ -15,12 +15,14 @@ struct DXVKBuild: Identifiable, Hashable, Sendable {
 
     var id: String { name }
 
-    var needsFillModeNonSolid: Bool { !runsOnMoltenVK && !bySikarugir }
+    var needsFillModeNonSolid: Bool {
+        !bySikarugir && (!runsOnMoltenVK || DXVKLibrary.isCrossOver1103(path.appendingPathComponent("x86_64-windows/d3d11.dll")))
+    }
 
     var displayName: String { DXVKLibrary.displayName(for: name) }
 
     var detail: String {
-        runsOnMoltenVK ? "Runs on MoltenVK or KosmicKrisp" : "Needs KosmicKrisp"
+        runsOnMoltenVK ? "Runs on MoltenVK" : "Needs KosmicKrisp"
     }
 }
 
@@ -179,10 +181,17 @@ enum DXVKLibrary {
         return data.range(of: Data("DXVK-Sikarugir".utf8)) != nil
     }
 
-    /// Upstream DXVK 2.x and later won't start on a driver without fillModeNonSolid, such as
-    /// upstream KosmicKrisp.
+    /// The 26.x stock DXVK is a 1.x build but still rejects every D3D11
+    /// feature level on drivers without fillModeNonSolid. Sarek and Sikarugir
+    /// have different requirements, so use the embedded build marker.
+    static func isCrossOver1103(_ d3d11: URL) -> Bool {
+        guard let data = try? Data(contentsOf: d3d11, options: .mappedIfSafe) else { return false }
+        return data.range(of: Data("cxaddon-1.10.3-".utf8)) != nil
+    }
+
     static func needsFillModeNonSolid(_ d3d11: URL) -> Bool {
-        FileManager.default.fileExists(atPath: d3d11.path) && !isVersion1(d3d11) && !isSikarugir(d3d11)
+        FileManager.default.fileExists(atPath: d3d11.path) && !isSikarugir(d3d11)
+            && (!isVersion1(d3d11) || isCrossOver1103(d3d11))
     }
 
     static let builtinMark = Data("Wine builtin DLL".utf8)

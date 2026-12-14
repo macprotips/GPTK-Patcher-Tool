@@ -55,7 +55,13 @@ struct GPTKPatcherApp: App {
 /// `--help` prints the full usage.
 enum HeadlessRunner {
     private static func quitBottleAndExit(named name: String, dryRun: Bool) -> Never {
-        guard let bottle = BottleEnv.listBottles().first(where: { $0.name == name }) else {
+        let matches: [BottleEnv.Bottle]
+        do { matches = try BottleEnv.editableBottles().filter { $0.name == name } }
+        catch { FileHandle.standardError.write(Data("error: \(error.localizedDescription)\n".utf8)); exit(1) }
+        guard matches.count <= 1 else {
+            FileHandle.standardError.write(Data("error: multiple bottles named \(name)\n".utf8)); exit(1)
+        }
+        guard let bottle = matches.first else {
             FileHandle.standardError.write(Data("error: no bottle named \(name)\n".utf8)); exit(1)
         }
         guard let running = BottleEnv.runningBottle(for: bottle) else { print("Nothing from the \(name) bottle is running."); exit(0) }
@@ -69,13 +75,15 @@ enum HeadlessRunner {
 
     private static let usage = """
         usage: GPTKPatcher --cli <CrossOver.app> <toolkit.dmg | version | none> [destination.app]
-                   [--in-place] [--notproton] [--replace] [--dxmt ARCHIVE|VERSION]
+                   [--in-place] [--notproton] [--replace] [--allow-downgrade] [--dxmt ARCHIVE|VERSION]
                    [--moltenvk FILE|NAME] [--dxvk ARCHIVE|NAME] [--kosmickrisp FILE|NAME]
                    [--fps N] [--hud] [--no-copy-env] [--bottle NAME]...
                GPTKPatcher --cli --repair <patched.app>
                GPTKPatcher --cli --quit-bottle <name> | --bottle-status <name>
 
         Pass none as the toolkit to leave it alone and update only DXMT, DXVK or the Vulkan driver.
+        --allow-downgrade approves a compatible older GPTK for this command, including linked
+        runners when using --notproton. All compatibility and override checks still apply.
         --kosmickrisp makes every game in the patched CrossOver use KosmicKrisp; --moltenvk
         takes it out again. --notproton patches the CrossOver NotProton uses in place, as the
         window does: games turn KosmicKrisp on one by one, and NotProton's copy is updated.
@@ -113,6 +121,7 @@ enum HeadlessRunner {
             }
             quitBottleAndExit(named: args[1], dryRun: flag == "--bottle-status")
         }
+        var allowDowngrade = false
         var replace = false
         var inPlace = false
         var notProton = false
@@ -128,6 +137,7 @@ enum HeadlessRunner {
         var i = 0
         while i < args.count {
             switch args[i] {
+            case "--allow-downgrade": allowDowngrade = true
             case "--replace": replace = true
             case "--in-place": inPlace = true
             case "--notproton": notProton = true; inPlace = true
@@ -190,6 +200,7 @@ enum HeadlessRunner {
             let toolkitArg = positional[1]
             var toolkit: Toolkit?
             if toolkitArg.lowercased() == "none" {
+                if allowDowngrade { fail("--allow-downgrade requires an explicit toolkit.", status: 64) }
                 guard dxmtArg != nil || mvkArg != nil || dxvkArg != nil || kkArg != nil else {
                     fail("with a toolkit of 'none' you must pass --dxmt, --dxvk, --moltenvk or --kosmickrisp", status: 64)
                 }
@@ -201,7 +212,10 @@ enum HeadlessRunner {
                 let known = ToolkitLibrary.list().map(\.version).joined(separator: ", ")
                 throw PatchError.io("No toolkit named \(toolkitArg) in the library\(known.isEmpty ? "" : " (have: \(known))"). Pass a .dmg to import one.")
             }
-            let bottles = BottleEnv.listBottles().filter { bottleNames.contains($0.name) }
+            let bottles = bottleNames.isEmpty ? [] : try BottleEnv.editableBottles(app: crossOver).filter { bottleNames.contains($0.name) }
+            guard Set(bottles.map(\.name)).count == bottles.count else {
+                throw PatchError.io("Multiple bottle directories contain the requested name. Choose the bottle by path in the app.")
+            }
             let missing = Set(bottleNames).subtracting(bottles.map(\.name))
             if !missing.isEmpty { throw PatchError.io("Unknown bottle(s): \(missing.sorted().joined(separator: ", "))") }
             let applications = FileManager.default.isWritableFile(atPath: "/Applications")
@@ -262,7 +276,7 @@ enum HeadlessRunner {
                     throw PatchError.io("No KosmicKrisp build named \(kkArg) in the library\(known.isEmpty ? "" : " (have: \(known))").")
                 }
             }
-            let request = PatchRequest(
+            var request = PatchRequest(
                 crossOver: crossOver, toolkit: toolkit, dxmt: dxmt, moltenVK: moltenVK,
                 dxvk: dxvk, kosmicKrisp: kosmicKrisp, kosmicKrispEverywhere: !notProton,
                 mode: inPlace ? .inPlace : .copy, moveToApplications: !notProton,
@@ -270,13 +284,17 @@ enum HeadlessRunner {
                 applicationsFolder: applications,
                 replaceExisting: replace,
                 graphics: GraphicsSettings(fpsCap: fps, metalHUD: hud, storeInCopy: storeInCopy),
-                bottles: bottles)
+                bottles: bottles, forNotProton: notProton)
+            if allowDowngrade, let toolkit {
+                request.approvedDowngrade = D3DMetalSafety.Downgrade(toolkit.lib, replacing: try crossOver.gptkDirectory())
+                if notProton { request.approvedRunners = NotProton.downgrades(toolkit.lib, for: crossOver) }
+            }
             let result = try PatchJob(request: request, log: { print($0) }, token: token).run()
             PatchedAppRegistry.remember(result)
             if notProton {
                 let lock = try OperationLock()
                 defer { lock.unlock() }
-                if try NotProton.update(from: result) { print("Updated NotProton's copy.") }
+                if try NotProton.update(from: result, approved: request.approvedRunners) { print("Updated NotProton's copy.") }
             }
             print(result.path)
             exit(0)

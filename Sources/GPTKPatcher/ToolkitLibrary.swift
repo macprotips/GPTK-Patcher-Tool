@@ -12,12 +12,35 @@ struct Toolkit: Identifiable, Hashable, Sendable {
     var displayName: String { "GPTK \(version)" }
 
     var compatibilityIssue: String? {
-        Self.compatibilityIssue(version: version, minimumOS: D3DMetalInfo.read(inLib: lib).minimumOS ?? minimumOS)
+        let disk = D3DMetalInfo.read(inLib: lib)
+        return Self.compatibilityIssue(version: disk.version ?? version, minimumOS: disk.minimumOS ?? minimumOS)
+    }
+
+    // Apple's evaluation environment README is stricter than LSMinimumSystemVersion.
+    static func requiredOS(version: String, declared: String?) -> String? {
+        guard ["4.0b3", "4.0b4"].contains(version) else { return declared }
+        guard let declared else { return "15.0" }
+        let parts = declared.split(separator: ".", omittingEmptySubsequences: false)
+        guard (1...3).contains(parts.count), parts.allSatisfy({ (Int($0) ?? -1) >= 0 }),
+              let major = Int(parts[0]), major < 15 else { return declared }
+        return "15.0"
+    }
+
+    static let appleSilicon: Bool = {
+        var flag: Int32 = 0
+        var size = MemoryLayout.size(ofValue: flag)
+        return sysctlbyname("hw.optional.arm64", &flag, &size, nil, 0) == 0 && flag == 1
+    }()
+
+    var requiredOS: String? {
+        Self.requiredOS(version: version, declared: minimumOS)
     }
 
     static func compatibilityIssue(version: String, minimumOS: String?,
-                                   running: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion) -> String? {
-        guard let minimumOS else { return nil }
+                                   running: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion,
+                                   appleSilicon: Bool = Toolkit.appleSilicon) -> String? {
+        guard appleSilicon else { return "GPTK requires a Mac with Apple silicon." }
+        guard let minimumOS = requiredOS(version: version, declared: minimumOS) else { return nil }
         let parts = minimumOS.split(separator: ".", omittingEmptySubsequences: false).map { Int($0) }
         guard (1...3).contains(parts.count), parts.allSatisfy({ $0 != nil && $0! >= 0 }) else {
             return "GPTK \(version) has an unreadable minimum macOS version. Import the disk image again."
@@ -56,13 +79,16 @@ enum ToolkitLibrary {
             let info = D3DMetalInfo.read(inLib: lib)
             let attrs = try? fm.attributesOfItem(atPath: lib.path)
             return Toolkit(
-                version: manifest?.version ?? info.version ?? name,
+                version: info.version ?? manifest?.version ?? name,
                 lib: lib,
                 importedAt: manifest?.importedAt ?? (attrs?[.creationDate] as? Date) ?? .distantPast,
                 minimumOS: info.minimumOS ?? manifest?.minimumOS,
                 sourceName: manifest?.sourceName)
         }
-        return toolkits.sorted { $0.version.compare($1.version, options: .numeric) == .orderedDescending }
+        return toolkits.sorted {
+            let order = D3DMetalVersion.compare($0.version, to: $1.version)
+            return order == .orderedDescending || (order == nil && $0.version > $1.version)
+        }
     }
 
     /// Mounts the image, copies its payload into the library and returns the stored toolkit.

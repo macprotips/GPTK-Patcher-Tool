@@ -144,12 +144,14 @@ struct CrossOverBundle: Sendable {
     /// CrossOver 25/26 keep GPTK in `lib64/apple_gptk`; CrossOver Preview 27 uses `lib/apple_gptk`.
     func gptkDirectory() throws -> URL {
         let fm = FileManager.default
-        for parent in ["lib64", "lib"] {
-            let candidate = sharedSupport.appendingPathComponent(parent).appendingPathComponent("apple_gptk")
-            if fm.isDirectory(candidate) {
-                try FileSafety.requireContained(candidate, in: url)
-                return candidate
-            }
+        let candidates = ["lib64", "lib"].map { sharedSupport.appendingPathComponent($0 + "/apple_gptk") }
+            .filter { fm.isDirectory($0) }
+        if candidates.count > 1 {
+            throw PatchError.unsupportedLayout("Both lib64 and lib contain apple_gptk. Use a fresh CrossOver download so the patcher can identify the active copy.")
+        }
+        if let candidate = candidates.first {
+            try FileSafety.requireContained(candidate, in: url)
+            return candidate
         }
         throw PatchError.unsupportedLayout("neither lib64/apple_gptk nor lib/apple_gptk exists in \(sharedSupport.path). This CrossOver build has no D3DMetal support to replace.")
     }
@@ -183,7 +185,7 @@ struct CrossOverBundle: Sendable {
         let dll = sharedSupport.appendingPathComponent("lib/dxmt/x86_64-windows/d3d11.dll")
         guard let data = try? Data(contentsOf: dll, options: .mappedIfSafe) else { return nil }
         let text = String(decoding: data, as: Unicode.ASCII.self)
-        let tag = try? NSRegularExpression(pattern: #"\x00v(\d+\.\d+(?:\.\d+)?)(?:-\d+-g[0-9a-f]+)?\x00"#)
+        let tag = try? NSRegularExpression(pattern: #"\x00v(\d+\.\d+(?:\.\d+)?(?:-\d+-g[0-9a-f]+)?)\x00"#)
         guard let match = tag?.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
               let range = Range(match.range(at: 1), in: text) else { return nil }
         return String(text[range])
@@ -212,6 +214,15 @@ struct CrossOverBundle: Sendable {
     /// Where Wine looks for its Vulkan driver before lib64: the switch goes here.
     var kosmicKrispSwitch: URL { sharedSupport.appendingPathComponent("lib/wine/x86_64-unix/libMoltenVK.dylib") }
     var kosmicKrispFolder: URL { sharedSupport.appendingPathComponent("lib64/kosmickrisp") }
+    var kosmicKrispLayoutIssue: String? {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: sharedSupport.appendingPathComponent("lib64/libMoltenVK.dylib").path),
+              fm.isDirectory(kosmicKrispSwitch.deletingLastPathComponent()), !hasARM64Wine else {
+            return "KosmicKrisp requires the Intel Wine layout with lib64/libMoltenVK.dylib. Choose MoltenVK or leave Vulkan unchanged for this CrossOver."
+        }
+        return nil
+    }
+
     var hasKosmicKrisp: Bool {
         FileManager.default.fileExists(atPath: kosmicKrispSwitch.path)
             && FileManager.default.fileExists(atPath: kosmicKrispFolder.appendingPathComponent(KosmicKrispLibrary.icdName).path)

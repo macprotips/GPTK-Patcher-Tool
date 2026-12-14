@@ -9,6 +9,7 @@ struct ContentView: View {
     @State private var confirmQuit = false
     @State private var showWhatChanges = false
     @State private var showSupportNotice = false
+    @State private var showFrameworkOverrides = false
     @State private var windowTargeted = false
     @AppStorage("acknowledgedSupportNotice2") private var acknowledgedSupportNotice = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -73,7 +74,17 @@ struct ContentView: View {
             if loadsData { engine.windowBecameActive() }
         }
         .onChange(of: engine.destination) { if loadsData { engine.selectDefaultCrossOver() } }
+        .alert("Install an older version of GPTK?", isPresented: Binding(
+            get: { engine.pendingDowngrade != nil },
+            set: { if !$0 { engine.pendingDowngrade = nil } }
+        ), presenting: engine.pendingDowngrade) { review in
+            Button("Cancel", role: .cancel) { engine.pendingDowngrade = nil }
+            Button("Downgrade Anyway", role: .destructive) { engine.confirmDowngrade(review) }
+        } message: { review in
+            Text(review.message)
+        }
         .sheet(isPresented: $showLog) { LogSheet(lines: engine.logLines) }
+        .sheet(isPresented: $showFrameworkOverrides) { FrameworkOverridesSheet(engine: engine) }
         .sheet(isPresented: $showSupportNotice) { SupportNoticeSheet { acknowledgedSupportNotice = true } }
         .onAppear {
             guard loadsData else { return }
@@ -149,6 +160,7 @@ struct ContentView: View {
         return (engine.forNotProton && (engine.notProtonIsBehind || engine.notProtonUpdating))
             || engine.crossOverInstructions != nil || engine.isImporting || engine.phase == .cancelled
             || engine.unpacking != nil || engine.unpackError != nil
+            || !engine.frameworkOverrides.isEmpty || engine.frameworkScanError != nil
     }
 
     /// What affects the whole patch, under the components, most pressing first. Anything about
@@ -156,6 +168,17 @@ struct ContentView: View {
 
     @ViewBuilder private var notices: some View {
         let stack = VStack(spacing: 8) {
+            if !engine.frameworkOverrides.isEmpty {
+                Notice(.warning, engine.frameworkOverrides.contains { $0.compatibilityWarning != nil }
+                       ? "A custom D3DMetal path may fail when switching bottle types."
+                       : "Some settings can select a different D3DMetal version.") {
+                    Button("Review Overrides…") { engine.frameworkResetMessage = nil; showFrameworkOverrides = true }
+                }
+            } else if let error = engine.frameworkScanError {
+                Notice(.warning, error) {
+                    Button("Check Again", action: engine.refreshFrameworkOverrides)
+                }
+            }
             if let zip = engine.unpacking {
                 Notice(.info, "Unpacking \(zip.lastPathComponent)…", symbol: "doc.zipper")
             } else if let error = engine.unpackError {
@@ -236,7 +259,7 @@ struct ContentView: View {
                     }
                 }
             }
-            .frame(height: CGFloat(min(engine.patchedApps.count, 3)) * 53)
+            .frame(height: CGFloat(min(engine.patchedApps.count, hasNotices ? 1 : 3)) * 53)
             .modifier(BoxChrome())
         }
     }
