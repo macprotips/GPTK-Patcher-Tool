@@ -872,7 +872,9 @@ final class PatchEngine {
         guard let app = crossOver, let current = try? app.gptkDirectory() else { return nil }
         let lib = syncOnly ? current : selectedToolkit?.lib ?? current
         let change = syncOnly || selectedToolkit == nil ? nil : D3DMetalSafety.Downgrade(lib, replacing: current)
-        let runners = forNotProton ? NotProton.downgrades(lib, for: app) : [:]
+        let carriesGPTK = syncOnly || selectedToolkit != nil
+            || PatchReceipt.read(app.sharedSupport.appendingPathComponent(PatchedAppRegistry.receiptName))?.gptkDirectory != nil
+        let runners = forNotProton && carriesGPTK ? NotProton.downgrades(lib, for: app) : [:]
         guard change != nil || !runners.isEmpty else { return nil }
         return DowngradeReview(source: app.url, target: mode == .copy ? outputURL : app.url,
                                toolkit: lib, forNotProton: forNotProton, syncOnly: syncOnly,

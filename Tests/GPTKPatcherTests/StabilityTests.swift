@@ -1893,6 +1893,42 @@ extension StabilityTests {
         return root.appendingPathComponent("runners/crossover-\(name)/CrossOver")
     }
 
+    /// Patching other layers under NotProton still gives its copy the app's GPTK, so a newer GPTK
+    /// there is caught before the app changes, and approving it on the command line lets it through.
+    func testANewerNotProtonToolkitStopsAPatchWithoutAToolkitBeforeAnythingChanges() throws {
+        let (app, kit) = try fixture()
+        let patched = try CrossOverBundle(url: PatchJob(request: request(app, kit, mode: .inPlace), log: { _ in }).run())
+        let copy = try runner(patched.build)
+        try payload(at: copy.appendingPathComponent("lib64/apple_gptk"), version: "4.0b4")
+        var job = request(patched, nil, mode: .inPlace, dxmt: try dxmtBuild("0.80"))
+        job.forNotProton = true
+        job.notProtonRunners = root.appendingPathComponent("runners")
+        XCTAssertThrowsError(try PatchJob(request: job, log: { _ in }).run()) { error in
+            XCTAssertTrue(error.localizedDescription.contains("NotProton’s copy was left unchanged"), error.localizedDescription)
+        }
+        XCTAssertNil(PatchReceipt.read(patched.sharedSupport.appendingPathComponent(PatchedAppRegistry.receiptName))?.dxmtVersion,
+                     "the app was not patched")
+        job.approvedRunners = NotProton.downgrades(try patched.gptkDirectory(), for: patched, in: job.notProtonRunners)
+        XCTAssertNoThrow(try PatchJob(request: job, log: { _ in }).run())
+    }
+
+    func testNotProtonMustBeIdleBeforeTheAppIsPatched() throws {
+        let (app, _) = try fixture()
+        let runners = root.appendingPathComponent("runners")
+        _ = try runner(app.build)
+        XCTAssertThrowsError(try NotProton.requireReady(for: app, in: runners, isRunning: { _ in true })) { error in
+            XCTAssertTrue(error.localizedDescription.contains("still running"), error.localizedDescription)
+        }
+        let held = open(runners.deletingLastPathComponent().deletingLastPathComponent().path, O_RDONLY | O_DIRECTORY)
+        XCTAssertEqual(flock(held, LOCK_EX | LOCK_NB), 0)
+        XCTAssertThrowsError(try NotProton.requireReady(for: app, in: runners, isRunning: { _ in false })) { error in
+            XCTAssertTrue(error.localizedDescription.contains("changing its files"), error.localizedDescription)
+        }
+        flock(held, LOCK_UN)
+        close(held)
+        XCTAssertNoThrow(try NotProton.requireReady(for: app, in: runners, isRunning: { _ in false }))
+    }
+
     func testRunnerSyncRequiresApprovalForANewerNotProtonToolkit() throws {
         let (app, kit) = try fixture()
         let copy = try runner(app.build)

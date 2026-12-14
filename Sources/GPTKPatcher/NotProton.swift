@@ -163,6 +163,24 @@ enum NotProton {
         }
     }
 
+    /// What `update` would refuse, checked before the app itself is changed, so a patch does not
+    /// leave the app and NotProton's copy out of step. A game can still start in between.
+    static func requireReady(for app: CrossOverBundle, in directory: URL = runnersDirectory,
+                             isRunning: (URL) -> Bool = NotProton.isRunning) throws {
+        let runners = runners(for: app.url, in: directory)
+        guard !runners.isEmpty else { return }
+        let lock = open(directory.deletingLastPathComponent().deletingLastPathComponent().path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+        guard lock >= 0, flock(lock, LOCK_EX | LOCK_NB) == 0 else {
+            if lock >= 0 { close(lock) }
+            throw PatchError.io("NotProton is changing its files. Wait for it to finish, then try again.")
+        }
+        flock(lock, LOCK_UN)
+        close(lock)
+        guard !runners.contains(where: isRunning) else {
+            throw PatchError.io("A game is still running through NotProton. Quit it, then try again.")
+        }
+    }
+
     /// Copies what a patch put in `app` into NotProton's copies of it, leaving what NotProton
     /// patched there alone. Runs under NotProton's installation lock and is refused while a game
     /// is running. Every file is copied before any is swapped, and a failed swap puts back the

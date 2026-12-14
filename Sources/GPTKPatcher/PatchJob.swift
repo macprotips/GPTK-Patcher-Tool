@@ -36,6 +36,8 @@ struct PatchRequest: Sendable {
     /// Nil discovers local bottles at execution time. Tests supply isolated bottles here.
     var bottlesToInspect: [BottleEnv.Bottle]? = nil
     var forNotProton = false
+    /// Where NotProton keeps its copies of CrossOver; tests point it at a scratch folder.
+    var notProtonRunners = NotProton.runnersDirectory
     var keptOverrides = Set<D3DMetalOverrides.Entry>()
     var approvedDowngrade: D3DMetalSafety.Downgrade?
     var approvedRunners: [URL: D3DMetalSafety.Downgrade] = [:]
@@ -181,6 +183,13 @@ struct PatchJob {
             throw PatchError.io("\(build.displayName) needs KosmicKrisp, and this CrossOver would only have MoltenVK. Choose KosmicKrisp in the Vulkan menu too, or a DXVK 1.x build.")
         }
         let previousReceipt = existingReceipt(in: src)
+        if request.forNotProton {
+            try NotProton.requireReady(for: src, in: request.notProtonRunners)
+            // With GPTK left Unchanged, NotProton's copy still gets the app's own GPTK.
+            if request.toolkit == nil, previousReceipt?.gptkDirectory != nil {
+                try NotProton.checkToolkit(try src.gptkDirectory(), for: src, in: request.notProtonRunners, approved: request.approvedRunners)
+            }
+        }
         if request.dxvk != nil || request.kosmicKrisp != nil,
            request.dxvk?.needsFillModeNonSolid ?? src.dxvkNeedsFillModeNonSolid {
             let hasFillMode = request.kosmicKrisp.map(\.runsDXVK2)
@@ -202,7 +211,7 @@ struct PatchJob {
                 throw PatchError.io(issue)
             }
             if request.forNotProton {
-                try NotProton.checkToolkit(toolkit.lib, for: src, approved: request.approvedRunners)
+                try NotProton.checkToolkit(toolkit.lib, for: src, in: request.notProtonRunners, approved: request.approvedRunners)
             }
             if let change = request.approvedDowngrade {
                 log("Confirmed GPTK downgrade from \(change.installed) to \(change.candidate).")

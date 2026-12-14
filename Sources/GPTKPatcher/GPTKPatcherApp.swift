@@ -200,7 +200,7 @@ enum HeadlessRunner {
             let toolkitArg = positional[1]
             var toolkit: Toolkit?
             if toolkitArg.lowercased() == "none" {
-                if allowDowngrade { fail("--allow-downgrade requires an explicit toolkit.", status: 64) }
+                if allowDowngrade, !notProton { fail("--allow-downgrade requires an explicit toolkit.", status: 64) }
                 guard dxmtArg != nil || mvkArg != nil || dxvkArg != nil || kkArg != nil else {
                     fail("with a toolkit of 'none' you must pass --dxmt, --dxvk, --moltenvk or --kosmickrisp", status: 64)
                 }
@@ -288,6 +288,9 @@ enum HeadlessRunner {
             if allowDowngrade, let toolkit {
                 request.approvedDowngrade = D3DMetalSafety.Downgrade(toolkit.lib, replacing: try crossOver.gptkDirectory())
                 if notProton { request.approvedRunners = NotProton.downgrades(toolkit.lib, for: crossOver) }
+            } else if allowDowngrade, notProton {
+                // No toolkit: NotProton's copy gets the app's own GPTK, which is what is approved.
+                request.approvedRunners = NotProton.downgrades(try crossOver.gptkDirectory(), for: crossOver)
             }
             let result = try PatchJob(request: request, log: { print($0) }, token: token).run()
             PatchedAppRegistry.remember(result)
