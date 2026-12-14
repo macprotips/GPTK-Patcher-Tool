@@ -101,7 +101,7 @@ enum D3DMetalSafety {
                 let path = "wine/\(folder)/\(name).\(ext)"
                 // GPTK 4 added d3d12core. A 26.x app whose original toolkit
                 // did not use it can still run older, complete toolkits.
-                let base = intelOnly && name == "d3d12core" ? [stock] : [stock, current]
+                let base = intelOnly && name == "d3d12core" && FileSafety.exists(stock) ? [stock] : [stock, current]
                 if base.contains(where: { FileSafety.exists($0.appendingPathComponent(path)) }),
                    !fm.fileExists(atPath: lib.appendingPathComponent(path).path) || fm.isDirectory(lib.appendingPathComponent(path)) {
                     return "This toolkit lacks \(path). Import a complete compatible toolkit."
@@ -212,7 +212,7 @@ enum D3DMetalOverrides {
         if forNotProton {
             // NotProton bypasses CrossOver's configuration and takes variables from Steam.
             if let config = Steam.localConfig(root: home.appendingPathComponent("Library/Application Support/Steam")) {
-                let text = try String(contentsOf: config, encoding: .utf8)
+                let text = String(decoding: (try? Data(contentsOf: config)) ?? Data(), as: UTF8.self)
                 for (id, options) in VDF.launchOptions(in: text).sorted(by: { $0.key < $1.key }) {
                     if let value = LaunchOptions.value(of: "NOTPROTON_ENV_" + key, in: options)
                         ?? LaunchOptions.value(of: key, in: options) {
@@ -238,8 +238,9 @@ enum D3DMetalOverrides {
         } == true
         for (label, conf, bottle) in configs {
             guard seen.insert(conf.path).inserted else { continue }
-            // An unreadable file is not evidence that there is no override.
-            let text = try String(contentsOf: conf, encoding: .utf8)
+            // Read as bytes, like CrossOver. A file nobody can read can't load an override either.
+            guard let data = try? Data(contentsOf: conf) else { continue }
+            let text = String(decoding: data, as: UTF8.self)
             if let value = CXConfig.value(of: key, inText: text) {
                 let arch = bottle == nil ? nil : CXConfig.value(of: "WineArch", inText: text, sectionName: "[Bottle]")?.lowercased()
                 let warning = pathWarning(value, wineArch: arch, canSwitch: app.hasARM64Wine)
@@ -253,7 +254,7 @@ enum D3DMetalOverrides {
         if hasLegacy, environment[versionKey] == "3" {
             result.append(Entry(label: "Launch environment", value: "3", bottle: nil, config: nil, versionSelection: true))
         }
-        if let value = environment[key] {
+        if !forNotProton, let value = environment[key] {
             result.append(Entry(label: "Launch environment", value: value, bottle: nil, config: nil))
         }
         return result

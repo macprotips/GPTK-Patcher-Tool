@@ -38,6 +38,7 @@ final class PatchEngine {
         set {
             crossOverSelection = newValue
             refreshInstalledVersions()
+            refreshCompatibility()
         }
     }
     var crossOverURL: URL?
@@ -52,6 +53,7 @@ final class PatchEngine {
             guard newValue != toolkitSelection else { return }
             toolkitSelection = newValue
             frameCapAfterPatch = newValue.map { NotProton.reads("D3DM_MAX_FPS", toolkit: $0.lib) } == true
+            refreshCompatibility()
             metal4AfterPatch = newValue.map { NotProton.reads(Metal4Option.variable, toolkit: $0.lib) } == true
         }
     }
@@ -137,7 +139,9 @@ final class PatchEngine {
     var isRunning: Bool { if case .running = phase { return true } else { return false } }
     var isImporting: Bool { importToken != nil }
     var isBusy: Bool { isRunning || isImporting || notProtonUpdating || resettingFramework }
-    var compatibilityIssue: String? {
+    private(set) var compatibilityIssue: String?
+    private func refreshCompatibility() { compatibilityIssue = computeCompatibility() }
+    private func computeCompatibility() -> String? {
         guard let toolkit = selectedToolkit else { return nil }
         if let issue = toolkit.compatibilityIssue { return issue }
         guard let crossOver else { return nil }
@@ -165,7 +169,7 @@ final class PatchEngine {
             return "This CrossOver has DXVK 2.x or later, which needs KosmicKrisp. Choose a DXVK 1.x build too, or keep KosmicKrisp."
         }
         if let build = selectedKosmicKrisp, build.runsDXVK2 == false, crossOverDXVKNeedsFillModeNonSolid {
-            return "\(build.displayName) can't run this CrossOver's DXVK, which needs fillModeNonSolid. Use MoltenVK, a driver with fillModeNonSolid, or a compatible Sikarugir DXVK build."
+            return "\(build.displayName) lacks fillModeNonSolid, which this CrossOver's DXVK needs. Choose Gcenx's DXVK too."
         }
         return nil
     }
@@ -196,7 +200,7 @@ final class PatchEngine {
         // The library's record of the build, or what the receipt kept when it has gone from there.
         let runsDXVK2 = kosmicKrisp?.runsDXVK2 ?? (selectedKosmicKrisp == nil && selectedMoltenVK == nil ? installedKosmicKrispRunsDXVK2 : nil)
         if runsDXVK2 == false, build.needsFillModeNonSolid {
-            return "\(kosmicKrisp?.displayName ?? "This KosmicKrisp") can't run \(build.displayName), which needs fillModeNonSolid. Choose a driver with fillModeNonSolid or a compatible Sikarugir DXVK build."
+            return "\(kosmicKrisp?.displayName ?? "This KosmicKrisp") lacks fillModeNonSolid, which \(build.displayName) needs. Use Gcenx's DXVK instead."
         }
         return nil
     }
@@ -305,13 +309,13 @@ final class PatchEngine {
         guard !isBusy else { return }
         refreshPatchedApps()
         guard forNotProton else {
-            if let url = crossOverURL { setCrossOver(url) }
+            if let url = crossOverURL { refreshIfChanged(url) }
             else { refreshAppManagement() }
             return
         }
         refreshNotProton()
         if let url = crossOverURL, isNotProtons(url) {
-            setCrossOver(url)
+            refreshIfChanged(url)
         } else {
             selectNotProtonsCrossOver()
         }
@@ -612,8 +616,28 @@ final class PatchEngine {
         return nil
     }
 
+    /// When the app's Info.plist and receipt last changed, which a CrossOver update or a patch does.
+    private static func stamp(_ url: URL) -> [Date?] {
+        let receipt = url.appendingPathComponent("Contents/SharedSupport/CrossOver/" + PatchedAppRegistry.receiptName)
+        return [url.appendingPathComponent("Contents/Info.plist"), receipt].map {
+            (try? $0.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+        }
+    }
+    private var crossOverStamp: [Date?] = []
+
+    /// Reads the whole app again only if it changed. Bottle settings are cheap and checked each time.
+    private func refreshIfChanged(_ url: URL) {
+        if url == crossOverURL, Self.stamp(url) == crossOverStamp, crossOver != nil {
+            refreshAppManagement()
+            refreshFrameworkOverrides()
+        } else {
+            setCrossOver(url)
+        }
+    }
+
     func setCrossOver(_ url: URL) {
         guard !isRunning, !resettingFramework else { return }
+        crossOverStamp = Self.stamp(url)
         // A duplicate or a CrossOver NotProton has not been given would change nothing there.
         if forNotProton, !isNotProtons(url) { return }
         defer { refreshNotProton() }
@@ -665,8 +689,11 @@ final class PatchEngine {
 
     // MARK: Toolkit library
 
+    /// Where stored toolkits are read from; tests point it at a scratch folder.
+    var toolkitDirectory = ToolkitLibrary.directory
+
     func refreshToolkits() {
-        toolkits = ToolkitLibrary.list()
+        toolkits = ToolkitLibrary.list(directory: toolkitDirectory)
         if let selected = selectedToolkit, let match = toolkits.first(where: { $0.version == selected.version }) {
             selectedToolkit = match
         } else {
@@ -841,9 +868,10 @@ final class PatchEngine {
     }
 
     private func review(syncOnly: Bool) -> DowngradeReview? {
-        guard let app = crossOver, let current = try? app.gptkDirectory(),
-              let lib = syncOnly ? current : selectedToolkit?.lib else { return nil }
-        let change = syncOnly ? nil : D3DMetalSafety.Downgrade(lib, replacing: current)
+        // With GPTK left Unchanged, NotProton's copy still gets the app's own GPTK.
+        guard let app = crossOver, let current = try? app.gptkDirectory() else { return nil }
+        let lib = syncOnly ? current : selectedToolkit?.lib ?? current
+        let change = syncOnly || selectedToolkit == nil ? nil : D3DMetalSafety.Downgrade(lib, replacing: current)
         let runners = forNotProton ? NotProton.downgrades(lib, for: app) : [:]
         guard change != nil || !runners.isEmpty else { return nil }
         return DowngradeReview(source: app.url, target: mode == .copy ? outputURL : app.url,

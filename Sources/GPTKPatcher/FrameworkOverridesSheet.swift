@@ -6,8 +6,8 @@ struct FrameworkOverridesSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("D3DMetal Framework Overrides").font(.headline)
-            Text("These settings can load a different toolkit from the one bundled with CrossOver. Reset only the settings you want to remove. Each reset keeps a backup.")
+            Text("Custom D3DMetal Paths").font(.headline)
+            Text("These settings make games load D3DMetal from somewhere other than CrossOver. Removing one keeps a backup of the file it was in.")
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             ScrollView {
@@ -17,7 +17,7 @@ struct FrameworkOverridesSheet: View {
                             Text(entry.label).fontWeight(.medium)
                             if entry.versionSelection {
                                 Text("CX_GRAPHICS_BACKEND_VERSION=3").font(.caption.monospaced())
-                                Text("Intel bottles can load GPTK 3. ARM64 bottles may fall back to Wine. Check Graphics in CrossOver if you want GPTK 4. This setting will be preserved.")
+                                Text("Set in CrossOver's Graphics settings. Intel bottles use GPTK 3, and ARM64 bottles may use Wine's own graphics instead. Change it there to use the patched toolkit.")
                                     .fixedSize(horizontal: false, vertical: true)
                                 if let path = entry.config?.path {
                                     Text(path).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
@@ -58,7 +58,7 @@ struct FrameworkOverridesSheet: View {
         if let config = entry.config {
             Text(config.path).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
             if entry.canKeep {
-                Toggle("Keep this path even if it bypasses the new toolkit", isOn: Binding(
+                Toggle("Keep this path for the next patch", isOn: Binding(
                     get: { engine.keptOverrides.contains(entry) },
                     set: { keep in
                         if keep { engine.keptOverrides.insert(entry) }

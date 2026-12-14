@@ -15,7 +15,8 @@ struct GraphicsOptions: Equatable, Sendable {
 
     static func load(from conf: URL, inheriting defaults: URL? = nil) -> GraphicsOptions {
         func effective(_ key: String) -> String? {
-            CXConfig.value(of: key, in: conf) ?? defaults.flatMap { CXConfig.value(of: key, in: $0) }
+            if let own = CXConfig.rawValue(of: key, in: conf) { return own == CXConfig.undefined ? nil : own }
+            return defaults.flatMap { CXConfig.value(of: key, in: $0) }
         }
         let dxmt = effective("DXMT_CONFIG")
         let cap = effective("D3DM_MAX_FPS").flatMap(Int.init) ?? DXMTConfig.frameRate(in: dxmt) ?? 0
@@ -53,6 +54,8 @@ struct GraphicsOptions: Equatable, Sendable {
 
 enum AppSettings {
     static let keys = ["D3DM_MAX_FPS", "DXMT_CONFIG", "MTL_HUD_ENABLED", "D3DM_MTL4"]
+    /// What 1.4.1 and earlier wrote into every patched CrossOver.conf.
+    static let legacyDLSSKeys = ["D3DM_ENABLE_METALFX", "DXMT_ENABLE_NVEXT"]
 
     @discardableResult
     static func apply(_ changes: [(String, String?)], to app: CrossOverBundle, bottleConfig: URL? = nil,

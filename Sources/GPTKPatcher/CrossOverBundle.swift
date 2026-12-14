@@ -147,7 +147,7 @@ struct CrossOverBundle: Sendable {
         let candidates = ["lib64", "lib"].map { sharedSupport.appendingPathComponent($0 + "/apple_gptk") }
             .filter { fm.isDirectory($0) }
         if candidates.count > 1 {
-            throw PatchError.unsupportedLayout("Both lib64 and lib contain apple_gptk. Use a fresh CrossOver download so the patcher can identify the active copy.")
+            throw PatchError.io("This CrossOver has two GPTK folders, in lib64 and lib, so it isn't clear which one it uses. Download CrossOver again.")
         }
         if let candidate = candidates.first {
             try FileSafety.requireContained(candidate, in: url)

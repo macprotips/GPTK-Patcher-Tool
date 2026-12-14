@@ -186,7 +186,7 @@ struct PatchJob {
             let hasFillMode = request.kosmicKrisp.map(\.runsDXVK2)
                 ?? (request.moltenVK == nil ? previousReceipt?.kosmicKrispRunsDXVK2 : nil)
             if hasFillMode == false {
-                throw PatchError.io("\(request.kosmicKrisp?.displayName ?? "This CrossOver's KosmicKrisp") lacks fillModeNonSolid, which \(request.dxvk?.displayName ?? "its DXVK") needs. Use a compatible Sikarugir DXVK build or a KosmicKrisp build with fillModeNonSolid.")
+                throw PatchError.io("\(request.kosmicKrisp?.displayName ?? "This CrossOver's KosmicKrisp") lacks fillModeNonSolid, which \(request.dxvk?.displayName ?? "its DXVK") needs. Use Gcenx's DXVK, or a KosmicKrisp build with fillModeNonSolid.")
             }
         }
         // Taking KosmicKrisp out would leave a DXVK 2.x already in here with no driver it runs on.
@@ -444,6 +444,18 @@ struct PatchJob {
             if try CXConfig.set(KosmicKrispLibrary.switchVariable, to: everyGame ? "1" : nil, in: conf) {
                 log(everyGame ? "Every game in this CrossOver now uses KosmicKrisp." : "Games use MoltenVK again.")
             }
+        }
+        // 1.4.1 and earlier forced DLSS on app-wide. CrossOver's own DLSS switch decides it now.
+        // Only lines the original CrossOver.conf, kept as the .gptkpatcher.bak, did not have.
+        let original = copy.globalConfig.appendingPathExtension("gptkpatcher.bak")
+        let forced = FileSafety.exists(original) ? AppSettings.legacyDLSSKeys.filter {
+            CXConfig.value(of: $0, in: copy.globalConfig) == "1" && CXConfig.rawValue(of: $0, in: original) == nil
+        } : []
+        if !forced.isEmpty {
+            try FileSafety.requireContained(copy.globalConfig, in: dst)
+            try backup.capture(copy.globalConfig)
+            try CXConfig.apply(forced.map { ($0, nil) }, to: copy.globalConfig)
+            log("Removed the DLSS setting earlier versions forced on. CrossOver's DLSS switch decides it now.")
         }
         for bottle in request.bottles where !environment.isEmpty {
             try token.checkpoint()

@@ -170,9 +170,6 @@ struct CrossOverSection: View {
             if let name = engine.crossOver?.name, let first = lines.first, first.hasPrefix(name + " ") {
                 lines[0] = "Version " + first.dropFirst(name.count + 1)
             }
-            if let app = engine.crossOver, !lines.isEmpty {
-                lines[0] += app.hasARM64Wine ? " · Intel + ARM64 Wine" : " · Intel Wine"
-            }
             if engine.crossOverIsPatched { lines.insert("Previously patched by this app", at: min(1, lines.count)) }
             let folder = app.deletingLastPathComponent().path.replacingOccurrences(of: NSHomeDirectory(), with: "~")
             return (lines + [folder]).joined(separator: " · ")

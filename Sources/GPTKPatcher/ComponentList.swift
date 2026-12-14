@@ -151,7 +151,7 @@ struct ToolkitRow: View {
         let next = engine.selectedToolkit.map { "D3DMetal " + (D3DMetalInfo.read(inLib: $0.lib).version ?? $0.version) }
         let note = engine.selectedToolkit?.requiredOS.flatMap { next == engine.installedD3DMetal.map { "D3DMetal \($0)" } ? nil : "macOS \($0)+" }
         return detailLine(now: engine.installedD3DMetal.map { "D3DMetal \($0)" }, next: next, note: note,
-                          purpose: "Apple's D3DMetal, for DirectX 11 and 12", currentLabel: "Bundled")
+                          purpose: "Apple's D3DMetal, for DirectX 11 and 12")
     }
 
     private var error: String? {
@@ -312,7 +312,7 @@ struct VulkanRow: View {
         var note: String?
         if let build = engine.selectedKosmicKrisp {
             note = (engine.forNotProton ? "Turned on per game" : "Every game uses it")
-                + (build.runsDXVK2 == false ? " · No fillModeNonSolid support" : "")
+                + (build.runsDXVK2 == false ? " · Runs Gcenx's DXVK" : "")
         } else if let games = engine.selectedMoltenVK?.catalogue?.games {
             note = "For " + games.components(separatedBy: " · ").formatted(.list(type: .and))
         }

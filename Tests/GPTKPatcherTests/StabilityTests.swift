@@ -135,7 +135,10 @@ extension StabilityTests {
         XCTAssertEqual(items.count, 3)
         let managed = try XCTUnwrap(items.first { $0.bottle?.managed == true })
         XCTAssertThrowsError(try D3DMetalOverrides.reset(managed, app: app))
-        XCTAssertThrowsError(try BottleEnv.discover(app: app, environment: ["CX_BOTTLE_PATH":"/${UNKNOWN}/path"], home: home))
+        XCTAssertEqual(try BottleEnv.discover(app: app, environment: ["CX_BOTTLE_PATH":"/${UNKNOWN}/path"], home: home).filter { !$0.managed }, [],
+                       "a path that can't be resolved has no bottles, and does not stop the scan")
+        XCTAssertEqual(try BottleEnv.discover(app: app, environment: ["CX_BOTTLE_PATH":"${SPOT}/second", "SPOT": home.path], home: home).map(\.name),
+                       ["test"], "other variables come from the environment")
     }
 
     @MainActor func testDuplicateCannotResetOriginalDefaults() throws {
@@ -263,10 +266,101 @@ extension StabilityTests {
     }
 
     @MainActor
-    func testStoredToolkitsAreNeverSelectedImplicitly() {
+    func testStoredToolkitsAreNeverSelectedImplicitly() throws {
+        let library = root.appendingPathComponent("library")
+        try payload(at: library.appendingPathComponent("4.0b2"), version: "4.0b2")
         let engine = PatchEngine(bottles: [])
+        engine.toolkitDirectory = library
         engine.refreshToolkits()
-        XCTAssertNil(engine.selectedToolkit)
+        XCTAssertEqual(engine.toolkits.count, 1, "the stored toolkit is listed")
+        XCTAssertNil(engine.selectedToolkit, "but not chosen")
+    }
+
+    /// 1.4.1 forced DLSS on in CrossOver.conf. A later patch takes out only lines the original lacked.
+    func testDLSSLinesForcedByEarlierVersionsAreRemoved() throws {
+        let (app, kit) = try fixture()
+        let conf = app.globalConfig
+        try fm.copyItem(at: conf, to: conf.appendingPathExtension("gptkpatcher.bak"))
+        try (try String(contentsOf: conf, encoding: .utf8) + "\"D3DM_ENABLE_METALFX\" = \"1\"\n\"DXMT_ENABLE_NVEXT\" = \"1\"\n")
+            .write(to: conf, atomically: true, encoding: .utf8)
+        try Shell.check("/usr/bin/codesign", ["--force", "--sign", "-", app.url.path])
+        let patched = try PatchJob(request: request(app, kit, graphics: GraphicsSettings(fpsCap: nil, metalHUD: false)), log: { _ in }).run()
+        let result = patched.appendingPathComponent("Contents/SharedSupport/CrossOver/etc/CrossOver.conf")
+        XCTAssertNil(CXConfig.value(of: "D3DM_ENABLE_METALFX", in: result))
+        XCTAssertNil(CXConfig.value(of: "DXMT_ENABLE_NVEXT", in: result))
+        XCTAssertEqual(CXConfig.value(of: "UNRELATED", in: result), "keep")
+        try assertSigned(patched)
+    }
+
+    func testDLSSLinesTheOriginalHadAreKept() throws {
+        let (app, kit) = try fixture()
+        let conf = app.globalConfig
+        try (try String(contentsOf: conf, encoding: .utf8) + "\"D3DM_ENABLE_METALFX\" = \"1\"\n").write(to: conf, atomically: true, encoding: .utf8)
+        try fm.copyItem(at: conf, to: conf.appendingPathExtension("gptkpatcher.bak"))
+        try Shell.check("/usr/bin/codesign", ["--force", "--sign", "-", app.url.path])
+        let patched = try PatchJob(request: request(app, kit, graphics: GraphicsSettings(fpsCap: nil, metalHUD: false)), log: { _ in }).run()
+        XCTAssertEqual(CXConfig.value(of: "D3DM_ENABLE_METALFX", in: patched.appendingPathComponent("Contents/SharedSupport/CrossOver/etc/CrossOver.conf")), "1")
+    }
+
+    /// CrossOver's <undef> deletes a value; the bottle does not fall back to the app's default.
+    func testUndefInABottleIsNotFilledFromAppDefaults() throws {
+        let defaults = try write("[EnvironmentVariables]\n\"MTL_HUD_ENABLED\" = \"1\"\n", "undef/CrossOver.conf")
+        let cleared = try write("[EnvironmentVariables]\n\"MTL_HUD_ENABLED\" = \"<undef>\"\n", "undef/a/cxbottle.conf")
+        let silent = try write("[EnvironmentVariables]\n", "undef/b/cxbottle.conf")
+        XCTAssertFalse(GraphicsOptions.load(from: cleared, inheriting: defaults).hud)
+        XCTAssertTrue(GraphicsOptions.load(from: silent, inheriting: defaults).hud)
+    }
+
+    /// One odd file or path must not block every toolkit patch.
+    func testOverrideScanToleratesUnreadableBottlesAndOddPaths() throws {
+        let (app, _) = try fixture()
+        let bottles = root.appendingPathComponent("bottles")
+        // Not valid UTF-8, but the setting is still there to find.
+        var bytes = Data("[EnvironmentVariables]\n\"D3DMETAL_FRAMEWORK_PATH\" = \"/old/D3DMetal\"\n; \u{FF}".utf8)
+        bytes.append(0xFF)
+        try fm.createDirectory(at: bottles.appendingPathComponent("Latin1"), withIntermediateDirectories: true)
+        try bytes.write(to: bottles.appendingPathComponent("Latin1/cxbottle.conf"))
+        try fm.createDirectory(at: bottles.appendingPathComponent("Dangling"), withIntermediateDirectories: true)
+        try fm.createSymbolicLink(atPath: bottles.appendingPathComponent("Dangling/cxbottle.conf").path, withDestinationPath: "/nonexistent/cxbottle.conf")
+        let environment = ["CX_BOTTLE_PATH": "relative/place:$UNSET/x:" + bottles.path]
+        let found = try D3DMetalOverrides.scan(app: app, environment: environment, home: root)
+        XCTAssertEqual(found.map(\.label), ["Bottle: Latin1"])
+    }
+
+    func testNotProtonIgnoresThePatchersOwnLaunchEnvironment() throws {
+        let (app, _) = try fixture()
+        let found = try D3DMetalOverrides.scan(app: app, bottles: [], forNotProton: true,
+                                               environment: [D3DMetalOverrides.key: "/old/D3DMetal"], home: root)
+        XCTAssertTrue(found.isEmpty, found.map(\.label).joined(separator: ", "))
+    }
+
+    /// The patcher's bottle lock and CrossOver's own exclude each other. Needs a real CrossOver:
+    /// GPTKPATCHER_TEST_CROSSOVER=/Applications/CrossOver.app
+    func testBottleLockIsTheOneCrossOverTakes() throws {
+        guard let path = ProcessInfo.processInfo.environment["GPTKPATCHER_TEST_CROSSOVER"] else {
+            throw XCTSkip("Set GPTKPATCHER_TEST_CROSSOVER to a CrossOver.app to check its bottle lock.")
+        }
+        let cx = URL(fileURLWithPath: path).appendingPathComponent("Contents/SharedSupport/CrossOver")
+        let bottle = root.appendingPathComponent("LockBottle")
+        _ = try write("[Bottle]\n", "LockBottle/cxbottle.conf")
+        let perl = Process()
+        perl.executableURL = URL(fileURLWithPath: "/usr/bin/perl")
+        perl.arguments = ["-I" + cx.appendingPathComponent("lib/perl").path, "-e",
+                          "use CXLog; use CXUtils; use CXBottle; $| = 1; my $l = CXBottle::lock_bottle($ARGV[0]); print($l ? \"locked\\n\" : \"failed\\n\"); sleep 30;",
+                          bottle.path]
+        perl.environment = ProcessInfo.processInfo.environment.merging(["CX_ROOT": cx.path]) { $1 }
+        let out = Pipe()
+        perl.standardOutput = out
+        try perl.run()
+        defer { if perl.isRunning { perl.terminate() } }
+        let line = String(decoding: out.fileHandleForReading.availableData, as: UTF8.self)
+        XCTAssertTrue(line.hasPrefix("locked"), line)
+        XCTAssertThrowsError(try BottleConfigLock(config: bottle.appendingPathComponent("cxbottle.conf"))) { error in
+            XCTAssertTrue(error.localizedDescription.contains("busy"), error.localizedDescription)
+        }
+        perl.terminate()
+        perl.waitUntilExit()
+        XCTAssertNoThrow(try BottleConfigLock(config: bottle.appendingPathComponent("cxbottle.conf")))
     }
 
     func testDowngradeIsRejectedBeforeCopyOrInPlaceMutationUsingActualVersion() throws {
@@ -342,6 +436,8 @@ extension StabilityTests {
         engine.setCrossOver(app.url)
         engine.selectToolkit(kit)
         XCTAssertFalse(engine.isReady)
+        guard case .failed(let reason) = engine.crossOverStatus else { return XCTFail("the app is not accepted") }
+        XCTAssertTrue(reason.contains("two GPTK folders"), reason)
         XCTAssertThrowsError(try PatchJob(request: request(app, kit), log: { _ in }).run())
         XCTAssertFalse(fm.fileExists(atPath: root.appendingPathComponent("Patched.app").path))
     }
@@ -372,6 +468,27 @@ extension StabilityTests {
         try fm.removeItem(at: current.appendingPathComponent(D3DMetalSafety.framework))
         try fm.copyItem(at: file, to: current.appendingPathComponent(D3DMetalSafety.framework))
         XCTAssertTrue(try XCTUnwrap(D3DMetalSafety.replacementIssue(lib, replacing: current, approved: approval)).contains("arm64"))
+    }
+
+    /// An Intel-only Preview may drop d3d12core only when its original toolkit shows it never had one.
+    func testIntelOnlyPreviewKeepsD3D12CoreWithoutEvidence() throws {
+        let (app, _) = try fixture()
+        let parent = app.sharedSupport.appendingPathComponent("lib")
+        let current = parent.appendingPathComponent("apple_gptk")
+        try fm.moveItem(at: app.gptkDirectory(), to: current)
+        try fm.removeItem(at: parent.appendingPathComponent("dxmt/aarch64-windows"))
+        try fm.createDirectory(at: parent.appendingPathComponent("apple_gptk3"), withIntermediateDirectories: true)
+        let core = "wine/x86_64-windows/d3d12core.dll"
+        try shim("core").write(to: current.appendingPathComponent(core))
+        let lib = try payloadLib("4.0b9")
+        try? fm.removeItem(at: lib.appendingPathComponent(core))
+        let issue = try XCTUnwrap(D3DMetalSafety.compatibilityIssue(lib, replacing: current), "no original toolkit says it is unused")
+        XCTAssertTrue(issue.contains("d3d12core"), issue)
+        let stock = parent.appendingPathComponent("apple_gptk.stock")
+        try fm.copyItem(at: current, to: stock)
+        try fm.removeItem(at: stock.appendingPathComponent(core))
+        XCTAssertFalse(D3DMetalSafety.compatibilityIssue(lib, replacing: current)?.contains("d3d12core") ?? false,
+                       "the original never had it, so this CrossOver does not need it")
     }
 
     func testWrongUnixShimAnd32BitMachOAreNotAcceptedAs64Bit() throws {
@@ -508,7 +625,8 @@ extension StabilityTests {
         let entries = try D3DMetalOverrides.scan(app: app, environment: [D3DMetalOverrides.key: "/launch/old"], home: home)
         XCTAssertEqual(Set(entries.map(\.value)), ["/user/old", "/bottle/old", "/launch/old"])
         let missing = BottleEnv.Bottle(name: "missing", conf: root.appendingPathComponent("missing.conf"))
-        XCTAssertThrowsError(try D3DMetalOverrides.scan(app: app, bottles: [missing], environment: [:]))
+        XCTAssertEqual(try D3DMetalOverrides.scan(app: app, bottles: [missing], environment: [:]).filter { $0.bottle != nil }, [],
+                       "a bottle that can't be read is skipped")
     }
 
     func testNotProtonChecksSteamOverridesAndIgnoresCrossOverBottleConfig() throws {

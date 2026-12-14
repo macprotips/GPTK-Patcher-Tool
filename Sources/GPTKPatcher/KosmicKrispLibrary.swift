@@ -20,7 +20,7 @@ struct KosmicKrispBuild: Identifiable, Hashable, Sendable {
     var detail: String {
         let dxvk = switch runsDXVK2 {
         case true?: "Runs every DXVK"
-        case false?: "Runs DXVK 1.x and Sikarugir's DXVK"
+        case false?: "Runs Gcenx's DXVK"
         case nil: nil as String?
         }
         return ([architectures.joined(separator: " + "), dxvk, "added by you"] as [String?]).compactMap { $0 }.joined(separator: " · ")

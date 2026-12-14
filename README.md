@@ -1,7 +1,7 @@
 # GPTK Patcher Tool
 
 Swaps the Game Porting Toolkit, DXMT, DXVK and MoltenVK inside CrossOver and NotProton for newer
-builds and adds KosmicKrisp. CrossOver keeps control of DLSS and MetalFX.
+builds, and adds KosmicKrisp.
 
 **[Download](https://github.com/macprotips/GPTK-Patcher-Tool/releases/latest)** (signed and
 notarized). DXMT, DXVK and Vulkan support is beta.
@@ -10,7 +10,7 @@ notarized). DXMT, DXVK and Vulkan support is beta.
 
 ## You need
 
-- macOS 14 or later on Apple silicon. GPTK 4 betas 3 and 4 require macOS 15 or later.
+- macOS 14 or later, Apple Silicon. GPTK 4 needs macOS 15 or later.
 - CrossOver 25, 26, or Preview 27, launched once and set up.
 - A Game Porting Toolkit disk image from Apple's developer downloads.
 - Optional: a [DXMT release](https://github.com/3Shain/dxmt/releases), a DXVK release (see
@@ -32,55 +32,24 @@ update wipes the patch, so a duplicate is the safer choice.
 
 Originals are kept beside the replacements as `.stock`, and a failed or cancelled patch rolls back.
 
-## After a CrossOver update
+## Older toolkits and custom paths
 
-Check the app's path and build, especially if you have more than one Preview installed.
-**Bundled D3DMetal** shows the version inside the selected app. The patcher refreshes this
-when you return to its window. A game can still use a different backend or a custom framework.
+Installing an older GPTK than the one already in CrossOver asks you to confirm first; on the
+command line, add `--allow-downgrade`. The app won't install a toolkit that would remove
+something CrossOver needs, such as ARM64 support in CrossOver Preview.
 
-The toolkit starts on **Unchanged**. To replace it, choose a stored toolkit or import an image.
-For an older compatible toolkit, choose **Duplicate** to try it without changing the original.
-Review the versions and choose **Downgrade Anyway** to proceed. Cancel makes no changes.
-Approval applies to this operation only. The command line requires an explicit toolkit and
-`--allow-downgrade`. With `--notproton`, that also approves the listed version change on
-linked runners. Recheck what games need before downgrading.
+A bottle or game can set `D3DMETAL_FRAMEWORK_PATH` to load D3DMetal from somewhere else, which
+keeps it off the toolkit you patch in. The app warns about these before installing a toolkit.
+**Review…** removes one, keeping a backup, or keeps it for the next patch.
 
-Compatibility checks always apply. For example, the December 11 Preview needs both Intel and
-ARM64 support, even if every bottle is currently set to Intel. GPTK 4 beta 3 lacks ARM64 support,
-so it cannot replace beta 4 there. On Intel-only CrossOver 26.3, the patcher can use the original
-Intel backup and Wine files to tell that the extra ARM64 files from a beta 4 patch are optional.
+In CrossOver Preview, switching a bottle between Intel and ARM64 doesn't need a new patch. A
+bottle set to GPTK 3 in CrossOver's Graphics settings keeps using GPTK 3.
 
-**Review Overrides** lists detected `D3DMETAL_FRAMEWORK_PATH` settings. For CrossOver this
-includes the app, user settings and discovered bottles. For NotProton it checks the most recent
-Steam account's saved launch options. Unexpected paths block toolkit installation. In the app
-you can explicitly keep a particular bottle or game's nonempty path for the next patch. That
-game may keep using another framework. Other components can be updated with GPTK unchanged.
+## DLSS
 
-If a path is obsolete, quit the affected program, choose **Remove This Override** and relaunch
-the game. The patcher shows the backup location. A shared bottle can affect both CrossOver
-and Preview. Managed bottles are read-only here. Duplicate mode protects the source app's
-defaults. Removing an app default in **Patch Existing** modifies and locally signs that app.
-Check external launchers separately for variables passed only when a game starts.
-
-The December 11 Preview includes a separate GPTK 3. With D3DMetal selected,
-`CX_GRAPHICS_BACKEND_VERSION=3` can select that copy in an Intel bottle. In our ARM64
-test, the same setting loaded Wine's graphics libraries. The patcher reports this selection
-and leaves it intact. Check the bottle's Graphics setting if you expect GPTK 4. Auto can
-choose a different backend for each game.
-
-## Switching bottle types
-
-The December 11 Preview converter changes Windows system files inside the bottle. The patcher
-installs GPTK in the CrossOver app. A normal Intel ↔ ARM64 switch does not require repatching.
-Let CrossOver finish the conversion before changing settings. Check **Review Overrides** if a
-game stops launching. A custom path can survive conversion even when the framework only runs
-on Intel. Back up the bottle before switching. In testing, conversion replaced manually added
-`d3d11.dll` and `nvngx.dll` in `system32`. Files beside the test game survived. The patcher
-does not install those DLLs into bottles. Let Wine finish restarting before testing a game.
-
-On builds with ARM64 Wine, keeping a detected per-bottle framework path during a GPTK install
-requires an absolute path to a framework binary with both Intel and ARM64 support. This check
-does not change the bottle. External launchers can supply additional settings at launch.
+CrossOver's DLSS switch, in each bottle's settings, decides whether DLSS games use MetalFX. The
+app adds the file those games look for. Copies patched with 1.4.1 or earlier had DLSS forced on
+for every bottle; patching them again takes that out.
 
 ## Settings
 
@@ -130,9 +99,8 @@ Patching can break games. Don't report those problems to the NotProton developer
 
 ## Undo
 
-Trash a duplicate. For an in-place patch, download CrossOver again from CodeWeavers. The window
-checks bottle settings automatically. It changes them only when you explicitly apply settings
-or remove an override. The CLI can also apply settings with `--bottle`.
+Trash a duplicate. For an in-place patch, download CrossOver again from CodeWeavers. Bottles only
+change when you apply settings or remove a custom path.
 
 ## Building it
 

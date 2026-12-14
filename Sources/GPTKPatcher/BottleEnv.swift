@@ -14,13 +14,26 @@ enum CXConfig {
     }
 
     static func value(of key: String, inText text: String, sectionName: String = section) -> String? {
+        rawValue(of: key, inText: text, sectionName: sectionName).flatMap { $0 == undefined ? nil : $0 }
+    }
+
+    /// CrossOver's marker for a value deleted on purpose, which an inherited default does not refill.
+    static let undefined = "<undef>"
+
+    /// The last assignment as written, `<undef>` included.
+    static func rawValue(of key: String, in conf: URL) -> String? {
+        guard let text = try? String(contentsOf: conf, encoding: .utf8) else { return nil }
+        return rawValue(of: key, inText: text)
+    }
+
+    static func rawValue(of key: String, inText text: String, sectionName: String = section) -> String? {
         var inSection = false
         var found: String?
         for line in text.components(separatedBy: .newlines) {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             if trimmed.hasPrefix("[") { inSection = isSectionHeader(trimmed, sectionName: sectionName); continue }
             guard inSection, let (k, v) = parseAssignment(trimmed), k.caseInsensitiveCompare(key) == .orderedSame else { continue }
-            found = v == "<undef>" ? nil : v
+            found = v
         }
         return found
     }
@@ -153,7 +166,8 @@ enum BottleEnv {
         var managedPath = environment["CX_MANAGED_BOTTLE_PATH"]
         var configuredPath: String?
         for conf in [app?.globalConfig, userConfig].compactMap({ $0 }) where FileSafety.exists(conf) {
-            let text = try String(contentsOf: conf, encoding: .utf8)
+            guard let data = try? Data(contentsOf: conf) else { continue }
+            let text = String(decoding: data, as: UTF8.self)
             bottlePath = CXConfig.value(of: "CX_BOTTLE_PATH", inText: text) ?? bottlePath
             managedPath = CXConfig.value(of: "CX_MANAGED_BOTTLE_PATH", inText: text) ?? managedPath
             configuredPath = CXConfig.value(of: "BottlePath", inText: text, sectionName: "[CrossOver]") ?? configuredPath
@@ -175,12 +189,16 @@ enum BottleEnv {
                 for (token, value) in [("~", home.path), ("$HOME", home.path), ("$CX_ROOT", app?.sharedSupport.path)] {
                     if let value, root == token || root.hasPrefix(token + "/") { root = value + root.dropFirst(token.count) }
                 }
-                guard root.hasPrefix("/"), !root.contains("$") else {
-                    throw PatchError.io("Cannot resolve bottle directory \(root). Check CrossOver’s bottle path.")
+                // Other variables come from the environment, as in CrossOver's own shell expansion.
+                for name in environment.keys.sorted(by: { $0.count > $1.count }) {
+                    root = root.replacingOccurrences(of: "${\(name)}", with: environment[name]!)
+                        .replacingOccurrences(of: "$" + name, with: environment[name]!)
                 }
+                // A location that still can't be resolved or opened holds no bottles to check.
+                guard root.hasPrefix("/"), !root.contains("$") else { continue }
                 let folder = URL(fileURLWithPath: root)
                 guard FileSafety.exists(folder) else { continue }
-                for name in try FileManager.default.contentsOfDirectory(atPath: root).sorted() {
+                for name in ((try? FileManager.default.contentsOfDirectory(atPath: root)) ?? []).sorted() {
                     let conf = folder.appendingPathComponent(name).appendingPathComponent("cxbottle.conf")
                     guard FileSafety.exists(conf), seen.insert(conf.resolvingSymlinksInPath().path).inserted else { continue }
                     results.append(Bottle(name: name, conf: conf, managed: restricted))
@@ -408,7 +426,7 @@ enum Metal4Mode: String, CaseIterable, Identifiable {
 
     /// The default is chosen by the installed toolkit, not by this UI.
     static var defaultDescription: String {
-        "Applies to DirectX 12 in supported D3DMetal versions. GPTK 4 beta 4 defaults to On on macOS 27 or later."
+        "Default lets the toolkit decide. GPTK 4 beta 4 uses Metal 4 by default on macOS 27 or later."
     }
 }
 

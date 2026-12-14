@@ -10,6 +10,8 @@ struct ContentView: View {
     @State private var showWhatChanges = false
     @State private var showSupportNotice = false
     @State private var showFrameworkOverrides = false
+    /// GPTK 3 selections the user has seen. CrossOver set them on purpose, so they are only mentioned once.
+    @AppStorage("seenGPTK3Selections") private var seenGPTK3Selections = ""
     @State private var windowTargeted = false
     @AppStorage("acknowledgedSupportNotice2") private var acknowledgedSupportNotice = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -160,7 +162,13 @@ struct ContentView: View {
         return (engine.forNotProton && (engine.notProtonIsBehind || engine.notProtonUpdating))
             || engine.crossOverInstructions != nil || engine.isImporting || engine.phase == .cancelled
             || engine.unpacking != nil || engine.unpackError != nil
-            || !engine.frameworkOverrides.isEmpty || engine.frameworkScanError != nil
+            || !pathOverrides.isEmpty || !unseenGPTK3Selections.isEmpty || engine.frameworkScanError != nil
+    }
+
+    private var pathOverrides: [D3DMetalOverrides.Entry] { engine.frameworkOverrides.filter { !$0.versionSelection } }
+    private var unseenGPTK3Selections: [String] {
+        let seen = Set(seenGPTK3Selections.split(separator: "\n").map(String.init))
+        return engine.frameworkOverrides.filter { $0.versionSelection && !seen.contains($0.id) }.map(\.id)
     }
 
     /// What affects the whole patch, under the components, most pressing first. Anything about
@@ -168,11 +176,18 @@ struct ContentView: View {
 
     @ViewBuilder private var notices: some View {
         let stack = VStack(spacing: 8) {
-            if !engine.frameworkOverrides.isEmpty {
-                Notice(.warning, engine.frameworkOverrides.contains { $0.compatibilityWarning != nil }
-                       ? "A custom D3DMetal path may fail when switching bottle types."
-                       : "Some settings can select a different D3DMetal version.") {
-                    Button("Review Overrides…") { engine.frameworkResetMessage = nil; showFrameworkOverrides = true }
+            if !pathOverrides.isEmpty {
+                Notice(.warning, pathOverrides.contains { $0.compatibilityWarning != nil }
+                       ? "A bottle loads D3DMetal from its own path, which may fail after switching it to ARM64 or Intel."
+                       : "A bottle or game loads D3DMetal from its own path, not the one you patch in.") {
+                    Button("Review…") { engine.frameworkResetMessage = nil; showFrameworkOverrides = true }
+                }
+            } else if !unseenGPTK3Selections.isEmpty {
+                Notice(.info, "A bottle is set to use GPTK 3 in CrossOver's Graphics settings, so it won't use the toolkit you patch in.") {
+                    Button("OK") {
+                        seenGPTK3Selections = (seenGPTK3Selections.split(separator: "\n").map(String.init) + unseenGPTK3Selections)
+                            .joined(separator: "\n")
+                    }
                 }
             } else if let error = engine.frameworkScanError {
                 Notice(.warning, error) {
