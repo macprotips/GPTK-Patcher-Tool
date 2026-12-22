@@ -65,22 +65,32 @@ enum NotProton {
         return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
-    /// Every CrossOver NotProton finds by itself, in its order: Preview first, then by name.
-    /// The first of each build is the one it lists.
-    static func discovered(in roots: [URL] = searchRoots) -> [URL] {
+    /// CrossOvers the user added to NotProton by hand, from outside those folders.
+    static var manualCrossOvers: [URL] {
+        (UserDefaults(suiteName: bundleIdentifier)?.stringArray(forKey: "manualCrossOverPaths") ?? [])
+            .map { URL(fileURLWithPath: $0) }
+    }
+
+    /// Every CrossOver NotProton lists, in its order: added by hand, then Preview, then by name.
+    /// The first of each build is the one it uses.
+    static func discovered(in roots: [URL] = searchRoots, manual: [URL] = manualCrossOvers) -> [URL] {
         let fm = FileManager.default
         var found: [URL] = []
         for root in roots {
             let entries = (try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
             for entry in entries where entry.pathExtension == "app"
                 && entry.deletingPathExtension().lastPathComponent.hasPrefix("CrossOver")
-                && fm.isDirectory(entry.appendingPathComponent("Contents/SharedSupport/CrossOver/lib/wine")) {
+                && fm.isDirectory(entry.appendingPathComponent(sharedSupport + "/lib/wine")) {
                 found.append(entry.resolvingSymlinksInPath())
             }
         }
+        let byHand = Set(manual.filter { fm.isDirectory($0.appendingPathComponent(sharedSupport + "/lib/wine")) }
+            .map { $0.resolvingSymlinksInPath() }).subtracting(found)
+        found += byHand
         func name(_ url: URL) -> String { url.deletingPathExtension().lastPathComponent }
         func isPreview(_ url: URL) -> Bool { name(url).localizedCaseInsensitiveContains("Preview") }
         return found.sorted { a, b in
+            if byHand.contains(a) != byHand.contains(b) { return byHand.contains(a) }
             if isPreview(a) != isPreview(b) { return isPreview(a) }
             if name(a) != name(b) { return name(a) < name(b) }
             return a.path < b.path
@@ -115,22 +125,33 @@ enum NotProton {
             }
     }
 
+    /// The copies of a runner NotProton builds for games that use a plugin, as `crossover-<build>+…`.
+    static func variants(of runner: URL) -> [URL] {
+        let build = runner.deletingLastPathComponent()
+        let folder = build.deletingLastPathComponent()
+        return ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [])
+            .filter { $0.hasPrefix(build.lastPathComponent + "+") }.sorted()
+            .map { folder.appendingPathComponent($0) }
+    }
+
     /// The CrossOver apps NotProton has a runner for: the first of each build in its own order,
     /// which is the one it copies from.
-    static func linkedApps(in roots: [URL] = searchRoots, runners directory: URL = runnersDirectory) -> [URL] {
+    static func linkedApps(in roots: [URL] = searchRoots, manual: [URL] = manualCrossOvers,
+                           runners directory: URL = runnersDirectory) -> [URL] {
         var seen: Set<String> = []
-        return discovered(in: roots).filter { app in
+        return discovered(in: roots, manual: manual).filter { app in
             guard let hash = loaderHash(ofApp: app), seen.insert(hash).inserted else { return false }
             return !runners(for: app, in: directory).isEmpty
         }
     }
 
-    /// True while a game or Wine tool runs from this runner or from a game launcher, as
-    /// NotProton checks before it removes one. Unknown counts as running.
+    /// True while a game or Wine tool runs from this runner, a plugin's copy of it or a game
+    /// launcher, as NotProton checks before it removes one. Unknown counts as running.
     static func isRunning(from runner: URL) -> Bool {
         guard let result = try? Shell.run("/bin/ps", ["-axww", "-o", "comm="]), result.status == 0 else { return true }
-        let support = runner.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        let prefixes = [runner.deletingLastPathComponent().path + "/", support.appendingPathComponent("launchers").path + "/"]
+        let build = runner.deletingLastPathComponent()
+        let support = build.deletingLastPathComponent().deletingLastPathComponent()
+        let prefixes = [build.path + "/", build.path + "+", support.appendingPathComponent("launchers").path + "/"]
         return result.stdout.split(separator: "\n").contains { line in
             prefixes.contains { line.trimmingCharacters(in: .whitespaces).hasPrefix($0) }
         }
@@ -214,7 +235,8 @@ enum NotProton {
         let items = paths.filter { $0.hasPrefix(prefix) }.map { String($0.dropFirst(prefix.count)) }
             + kosmicKrispItems + [PatchedAppRegistry.receiptName]
 
-        // A nil staged copy takes the target out: KosmicKrisp, once the app no longer has it.
+        // A nil staged copy takes the target out: KosmicKrisp once the app no longer has it, and
+        // plugin copies, which NotProton builds again from the updated runner at the next launch.
         struct Swap { let staged: URL?; let target, old: URL }
         var swaps: [Swap] = []
         defer { swaps.forEach { if let staged = $0.staged { try? fm.removeItem(at: staged) } } }
@@ -260,6 +282,11 @@ enum NotProton {
                     _ = try? Shell.run("/usr/bin/xattr", ["-r", "-d", marker, staged.path])
                 }
             }
+            // The name NotProton gives one it is removing, so it clears any left behind.
+            for variant in variants(of: runner) {
+                swaps.append(Swap(staged: nil, target: variant, old: variant.deletingLastPathComponent()
+                    .appendingPathComponent(".\(variant.lastPathComponent).removing")))
+            }
         }
         // Asked again, since copying takes a while and a game may have started.
         guard !runners.contains(where: isRunning) else { throw busy }
@@ -290,7 +317,8 @@ enum NotProton {
     /// True when one of NotProton's copies of `app` does not carry the patch the app has.
     static func isBehind(_ app: URL, runners: [URL]) -> Bool {
         guard let patch = try? Data(contentsOf: app.appendingPathComponent(PatchedAppRegistry.receiptPath)) else { return false }
-        return runners.contains { (try? Data(contentsOf: $0.appendingPathComponent(PatchedAppRegistry.receiptName))) != patch }
+        let copies = runners + runners.flatMap(variants).map { $0.appendingPathComponent("CrossOver") }
+        return copies.contains { (try? Data(contentsOf: $0.appendingPathComponent(PatchedAppRegistry.receiptName))) != patch }
     }
 
     /// Whether the D3DMetal games will run reads a variable, such as D3DM_MAX_FPS: NotProton's
