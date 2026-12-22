@@ -889,6 +889,21 @@ final class StabilityTests: XCTestCase {
         try assertSigned(app.url)
     }
 
+    func testChangingMoltenVKBuildsTakesOutTheOldBuildsSettings() throws {
+        var (app, _) = try fixture()
+        let compression = "MVK_CONFIG_SHADER_COMPRESSION_ALGORITHM", concurrent = "MVK_CONFIG_SHOULD_MAXIMIZE_CONCURRENT_COMPILATION"
+        for name in ["detroit", "standard"] {
+            let build = try moltenVKBuild(named: name, binary: "/bin/ls")
+            app = try CrossOverBundle(url: PatchJob(request: request(app, nil, mode: .inPlace, moltenVK: build), log: { _ in }).run())
+            // A value changed by hand stays.
+            if name == "detroit" { try AppSettings.apply([(concurrent, "0")], to: app) }
+        }
+        XCTAssertNil(CXConfig.value(of: compression, in: app.globalConfig))
+        XCTAssertEqual(CXConfig.value(of: concurrent, in: app.globalConfig), "0")
+        XCTAssertEqual(CXConfig.value(of: "MVK_CONFIG_USE_METAL_ARGUMENT_BUFFERS", in: app.globalConfig), "1")
+        try assertSigned(app.url)
+    }
+
     func testMoltenVKReplacesEverySlotAndKeepsEachStock() throws {
         let (app, _) = try fixture()
         let build = try moltenVKBuild()

@@ -500,7 +500,11 @@ struct GraphicsSettings: Sendable, Equatable {
     /// Writes the settings into one config file and reports what changed. Existing values for
     /// switches this request doesn't set (a cap set earlier from the options popover) are kept.
     func apply(to conf: URL) throws -> [String] {
-        var list = assignments.filter { $0.value != nil }
+        // Changing MoltenVK builds takes out what the last one's games needed, unless it was edited by hand.
+        let stale = moltenVK.isEmpty ? [:] : MoltenVKLibrary.allSettings.filter {
+            moltenVK[$0.key] == nil && CXConfig.value(of: $0.key, in: conf) == $0.value
+        }
+        var list = assignments.filter { $0.value != nil || stale[$0.key] != nil }
         // The cap covers both translation layers; DXMT games ignore D3DMetal's.
         if let fpsCap {
             let others = DXMTConfig.otherOptions(in: CXConfig.value(of: "DXMT_CONFIG", in: conf))
