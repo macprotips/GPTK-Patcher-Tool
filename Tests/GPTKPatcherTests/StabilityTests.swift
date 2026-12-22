@@ -2747,6 +2747,20 @@ extension StabilityTests {
         XCTAssertEqual(PatchEngine.kind(of: try release("MoltenVK-Detroit", ["libMoltenVK.dylib": Data()])), .moltenVK)
         XCTAssertEqual(PatchEngine.kind(of: URL(fileURLWithPath: "/tmp/libMoltenVK.dylib")), .moltenVK)
         XCTAssertNil(PatchEngine.kind(of: try release("photos", ["a.jpg": Data()])))
+        XCTAssertNil(PatchEngine.refusal(of: try release("photos", ["a.jpg": Data()])))
+        // Both hold files that look like a component build.
+        let crossOver = "CrossOver.app/Contents/SharedSupport/CrossOver/lib64/"
+        for (name, files, says) in [
+            ("crossover-27", [crossOver + "libMoltenVK.dylib": Data(), crossOver + "apple_gptk/external/D3DMetal.framework/D3DMetal": Data()], "Applications"),
+            ("GPTK", ["GPTK/external/D3DMetal.framework/D3DMetal": Data(), "GPTK/wine/x86_64-windows/d3d11.dll": dll("d")], ".dmg")
+        ] {
+            let archive = try release(name, files)
+            XCTAssertNil(PatchEngine.kind(of: archive), name)
+            XCTAssertTrue(try XCTUnwrap(PatchEngine.refusal(of: archive)).contains(says), name)
+        }
+        let cut = root.appendingPathComponent("cut.tar.gz")
+        try Data("not an archive".utf8).write(to: cut)
+        XCTAssertTrue(try XCTUnwrap(PatchEngine.refusal(of: cut)).contains("Download it again"))
         XCTAssertEqual(LaunchOptions.setting(PatchEngine.kosmicKrispOption, to: "1", in: ""), "NOTPROTON_ENV_KOSMICKRISP=1 %command%")
         XCTAssertEqual(LaunchOptions.setting(PatchEngine.kosmicKrispOption, to: nil, in: "NOTPROTON_ENV_KOSMICKRISP=1 %command% -dx11"),
                        "%command% -dx11")

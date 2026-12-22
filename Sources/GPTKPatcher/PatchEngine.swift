@@ -558,6 +558,7 @@ final class PatchEngine {
                 }
                 importKosmicKrisp(from: url)
             case nil:
+                if let reason = Self.refusal(of: url) { unpackError = reason; return true }
                 guard url.pathExtension.lowercased() == "zip", unpacking == nil else { return false }
                 unpack(url)
             }
@@ -624,15 +625,34 @@ final class PatchEngine {
     nonisolated static func kind(of url: URL) -> Component? {
         if KosmicKrispLibrary.looksLikeBuild(url) { return .kosmicKrisp }
         if url.pathExtension.lowercased() == "dylib" { return .moltenVK }
-        let name = url.lastPathComponent.lowercased()
-        guard [".tar.gz", ".tgz", ".tar", ".tar.xz", ".zip"].contains(where: name.hasSuffix),
-              let listing = try? Shell.run("/usr/bin/tar", ["-tf", url.path], timeout: 30), listing.status == 0 else { return nil }
-        let entries = listing.stdout.lowercased()
+        // CrossOver and toolkits hold a d3d11.dll or a MoltenVK too, but are neither.
+        guard isArchive(url), let entries = entries(of: url), !entries.contains("d3dmetal.framework/") else { return nil }
         if entries.contains(KosmicKrispLibrary.driverName) { return .kosmicKrisp }
         if entries.contains("libmoltenvk.dylib") { return .moltenVK }
         if entries.contains("winemetal.dll") { return .dxmt }
         if entries.contains("d3d11.dll") { return .dxvk }
         return nil
+    }
+
+    nonisolated private static func isArchive(_ url: URL) -> Bool {
+        [".tar.gz", ".tgz", ".tar", ".tar.xz", ".zip"].contains(where: url.lastPathComponent.lowercased().hasSuffix)
+    }
+
+    /// The paths in an archive, in lower case. Nil when it can't be read.
+    nonisolated private static func entries(of archive: URL) -> String? {
+        guard let listing = try? Shell.run("/usr/bin/tar", ["-tf", archive.path], timeout: 30), listing.status == 0 else { return nil }
+        return listing.stdout.lowercased()
+    }
+
+    /// Why an archive can't be used, when there is something better to do with it.
+    nonisolated static func refusal(of url: URL) -> String? {
+        guard isArchive(url) else { return nil }
+        let name = url.lastPathComponent
+        guard let entries = entries(of: url) else { return "\(name) is damaged or didn't finish downloading. Download it again." }
+        if entries.contains("contents/sharedsupport/crossover/") {
+            return "\(name) is a CrossOver download. Unzip it, move CrossOver to Applications and open it once, then choose it here."
+        }
+        return entries.contains("d3dmetal.framework/") ? "\(name) isn't Apple's disk image. Choose the Game Porting Toolkit .dmg instead." : nil
     }
 
     /// When the app's Info.plist and receipt last changed, which a CrossOver update or a patch does.
