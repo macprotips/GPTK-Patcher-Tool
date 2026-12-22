@@ -75,8 +75,10 @@ panel. Get the `dxvk-v….tar.gz` file from [Gcenx's DXVK](https://github.com/Si
 1.10.3 runs on MoltenVK; 2.x and later need KosmicKrisp.
 
 After swapping in a MoltenVK or KosmicKrisp build, set 32-bit DirectX 10 and 11 games to DXMT.
-On CrossOver's *Auto* setting many won't start. DXVK games need Gcenx's DXVK too, because the
-DXVK that comes with CrossOver only runs on CrossOver's own MoltenVK.
+On CrossOver's *Auto* setting many won't start. DXVK games need another DXVK too, because the one
+that comes with CrossOver only runs on CrossOver's own MoltenVK. With MoltenVK, use
+[DXVK-Sarek](https://github.com/pythonlover02/DXVK-Sarek/releases). Gcenx's 1.10.3 can't run
+DirectX 9 games there.
 
 KosmicKrisp is LunarG's Vulkan driver for Apple Silicon and needs macOS 26 or later. Get
 `kosmickrisp-x86_64.zip` from [Gcenx's KosmicKrisp](https://github.com/Sikarugir-App/mesa-kosmickrisp/releases).

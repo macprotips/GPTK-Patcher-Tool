@@ -2518,6 +2518,11 @@ extension StabilityTests {
             XCTAssertEqual(note.contains("DXVK"), needsDXVK, note)
             XCTAssertNil(engine.vulkanIssue)
         }
+        for (name, version, needsSarek) in [("dxvk-v1.10.3-async", "1.10.3", true), ("dxvk-sarek-1.14.1", "1.14.1", false)] {
+            engine.selectedDXVK = DXVKBuild(name: name, version: version, runsOnMoltenVK: true, path: root, importedAt: Date())
+            XCTAssertEqual(engine.vulkanNote?.contains("DXVK-Sarek"), needsSarek, name)
+        }
+        engine.selectedDXVK = nil
         engine.selectedMoltenVK = nil
         XCTAssertNil(engine.vulkanNote)
     }

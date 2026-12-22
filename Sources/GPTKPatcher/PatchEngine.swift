@@ -186,8 +186,11 @@ final class PatchEngine {
     var vulkanNote: String? {
         guard selectedMoltenVK != nil || selectedKosmicKrisp != nil else { return nil }
         let note = "With this driver, set 32-bit DirectX 10 and 11 games to DXMT."
-        guard selectedMoltenVK != nil, selectedDXVK == nil, crossOverDXVKNeedsFillModeNonSolid else { return note }
-        return note + " For DXVK games, choose Gcenx's DXVK 1.10.3 too."
+        if selectedDXVK == nil, crossOverDXVKNeedsFillModeNonSolid, !crossOverHasDXVK2 {
+            return note + " For DXVK games, choose DXVK-Sarek too."
+        }
+        // Gcenx's 1.10.3 lifts that for DirectX 10 and 11 but not for 9.
+        return (selectedDXVK?.version ?? installedDXVK) == "1.10.3" ? note + " DirectX 9 games set to DXVK need DXVK-Sarek." : note
     }
 
     /// Under NotProton a DXVK 2.x replaces DXVK for every game, but only games given KosmicKrisp
