@@ -226,7 +226,7 @@ enum HeadlessRunner {
                 if DXMTLibrary.looksLikeArchive(URL(fileURLWithPath: dxmtArg)) {
                     dxmt = try DXMTLibrary.importArchive(URL(fileURLWithPath: dxmtArg), token: token) { print($0) }
                 } else if FileManager.default.fileExists(atPath: dxmtArg) {
-                    throw PatchError.io("\(dxmtArg) isn't a DXMT release archive. Pass the dxmt-vX.XX-builtin.tar.gz from the DXMT releases page.")
+                    throw PatchError.io("\(dxmtArg) isn't a DXMT release archive. Pass the .tar.gz from the DXMT releases page.")
                 } else if let stored = DXMTLibrary.list().first(where: { $0.version == dxmtArg || $0.displayName == dxmtArg }) {
                     dxmt = stored
                 } else {

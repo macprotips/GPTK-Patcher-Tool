@@ -181,8 +181,13 @@ struct CrossOverBundle: Sendable {
     }
 
     /// The release DXMT was built from, which it carries as a tag like `v0.72-25-gf35d839`.
-    var installedDXMTVersion: String? {
-        let dll = sharedSupport.appendingPathComponent("lib/dxmt/x86_64-windows/d3d11.dll")
+    var installedDXMTVersion: String? { dxmtVersion(in: "lib/dxmt") }
+
+    /// The DXMT CrossOver came with, whatever a patch has put in since.
+    var stockDXMTVersion: String? { dxmtVersion(in: "lib/dxmt.stock") ?? installedDXMTVersion }
+
+    private func dxmtVersion(in folder: String) -> String? {
+        let dll = sharedSupport.appendingPathComponent(folder + "/x86_64-windows/d3d11.dll")
         guard let data = try? Data(contentsOf: dll, options: .mappedIfSafe) else { return nil }
         let text = String(decoding: data, as: Unicode.ASCII.self)
         let tag = try? NSRegularExpression(pattern: #"\x00v(\d+\.\d+(?:\.\d+)?(?:-\d+-g[0-9a-f]+)?)\x00"#)
@@ -218,7 +223,7 @@ struct CrossOverBundle: Sendable {
         let fm = FileManager.default
         guard fm.fileExists(atPath: sharedSupport.appendingPathComponent("lib64/libMoltenVK.dylib").path),
               fm.isDirectory(kosmicKrispSwitch.deletingLastPathComponent()), !hasARM64Wine else {
-            return "KosmicKrisp requires the Intel Wine layout with lib64/libMoltenVK.dylib. Choose MoltenVK or leave Vulkan unchanged for this CrossOver."
+            return "KosmicKrisp doesn't work with this CrossOver. Choose MoltenVK or leave Vulkan unchanged."
         }
         return nil
     }

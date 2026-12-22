@@ -167,20 +167,13 @@ struct ToolkitRow: View {
 struct DXMTRow: View {
     @Bindable var engine: PatchEngine
 
-    private var dxmtScope: String? {
-        guard let build = engine.selectedDXMT, let app = engine.crossOver, app.hasARM64Wine,
-              FileManager.default.isDirectory(app.sharedSupport.appendingPathComponent("lib/dxmt/aarch64-windows")),
-              !FileManager.default.isDirectory(build.path.appendingPathComponent("aarch64-windows")) else { return nil }
-        return "Intel bottles get this DXMT build. ARM64 bottles keep CrossOver’s bundled DXMT."
-    }
-
     var body: some View {
         ComponentRow(engine: engine, name: "DXMT", beta: true, glyphText: "DX\nMT",
                      choice: engine.selectedDXMT?.displayName,
                      detail: engine.dxmtBuilds.isEmpty && engine.installedDXMT == nil ? "Drop a DXMT release here"
                          : detailLine(now: engine.installedDXMT, next: engine.selectedDXMT?.version, purpose: "DirectX 10 and 11 on Metal"),
                      error: error, onDismissError: { engine.dxmtStatus = engine.selectedDXMT.map { .ok($0.version) } ?? .empty },
-                     warning: dxmtScope,
+                     warning: engine.dxmtIssue,
                      importing: engine.importingDXMT != nil,
                      hasBuilds: !engine.dxmtBuilds.isEmpty, addTitle: "Add DXMT Release…", onAdd: add) {
             Picker("DXMT", selection: Binding(get: { engine.selectedDXMT },
@@ -215,7 +208,7 @@ struct DXVKRow: View {
     private var dxvkScope: String? {
         guard let build = engine.selectedDXVK, engine.crossOver?.hasARM64Wine == true,
               !FileManager.default.isDirectory(build.path.appendingPathComponent("aarch64-windows")) else { return nil }
-        return "Intel bottles get this DXVK build. ARM64 bottles use Wine's own graphics, as they do without patching."
+        return "In ARM64 bottles, only 32-bit games use DXVK, patched or not."
     }
 
     var body: some View {
@@ -276,7 +269,7 @@ struct VulkanRow: View {
                      choice: engine.selectedMoltenVK.map { "MoltenVK \($0.displayName)" } ?? engine.selectedKosmicKrisp?.displayName,
                      detail: detail,
                      error: error, onDismissError: { engine.vulkanStatus = .empty },
-                     warning: engine.vulkanIssue,
+                     warning: engine.vulkanIssue ?? engine.vulkanNote,
                      importing: engine.importingVulkan != nil,
                      hasBuilds: true, addTitle: "Add MoltenVK Build…", onAdd: addEither) {
             Picker("Vulkan driver", selection: selection) {

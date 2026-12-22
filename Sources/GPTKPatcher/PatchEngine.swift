@@ -161,6 +161,13 @@ final class PatchEngine {
             && (selectedToolkit == nil || (!frameworkOverrides.contains { $0.blocksPatch(keeping: keptOverrides) } && frameworkScanError == nil))
     }
 
+    /// CrossOver Preview comes with DXMT from after the 0.80 release, which draws nothing in
+    /// 32-bit games there.
+    var dxmtIssue: String? {
+        guard let build = selectedDXMT, let stock = stockDXMT, DXMTLibrary.isOlder(build.version, than: stock) else { return nil }
+        return "Older than the DXMT this CrossOver came with, and 32-bit games may not work with it."
+    }
+
     /// Choosing MoltenVK takes KosmicKrisp out, which a DXVK 2.x already in this CrossOver needs.
     var vulkanIssue: String? {
         if selectedKosmicKrisp != nil, let issue = crossOver?.kosmicKrispLayoutIssue { return issue }
@@ -172,6 +179,15 @@ final class PatchEngine {
             return "\(build.displayName) lacks fillModeNonSolid, which this CrossOver's DXVK needs. Choose Gcenx's DXVK too."
         }
         return nil
+    }
+
+    /// Only CrossOver's own MoltenVK has geometry shaders. Wine's DirectX 10 and 11, which 32-bit
+    /// games get by default, and CrossOver's DXVK don't start without them.
+    var vulkanNote: String? {
+        guard selectedMoltenVK != nil || selectedKosmicKrisp != nil else { return nil }
+        let note = "With this driver, set 32-bit DirectX 10 and 11 games to DXMT."
+        guard selectedMoltenVK != nil, selectedDXVK == nil, crossOverDXVKNeedsFillModeNonSolid else { return note }
+        return note + " For DXVK games, choose Gcenx's DXVK 1.10.3 too."
     }
 
     /// Under NotProton a DXVK 2.x replaces DXVK for every game, but only games given KosmicKrisp
@@ -186,7 +202,7 @@ final class PatchEngine {
     var dxvkIssue: String? {
         guard let build = selectedDXVK else { return nil }
         if !build.runsOnMoltenVK, crossOver?.kosmicKrispLayoutIssue != nil {
-            return "\(build.displayName) requires a KosmicKrisp layout the patcher does not support here. Choose DXVK 1.x or leave DXVK unchanged."
+            return "\(build.displayName) needs KosmicKrisp, which doesn't work with this CrossOver. Choose a DXVK 1.x build or leave DXVK unchanged."
         }
         let kosmicKrisp = selectedKosmicKrisp ?? (selectedMoltenVK == nil ? installedKosmicKrisp : nil)
         if !build.runsOnMoltenVK, kosmicKrisp == nil, selectedMoltenVK != nil || !crossOverHasKosmicKrisp {
@@ -769,6 +785,7 @@ final class PatchEngine {
     private(set) var installedD3DMetal: String?
     /// What the selected CrossOver has now, for each component's row.
     private(set) var installedDXMT: String?
+    private var stockDXMT: String?
     private(set) var installedDXVK: String?
     /// The Vulkan driver its games use now.
     private(set) var installedVulkan: String?
@@ -778,6 +795,7 @@ final class PatchEngine {
     private func refreshInstalledVersions() {
         installedD3DMetal = crossOver?.installedD3DMetalVersion
         installedDXMT = crossOver?.installedDXMTVersion
+        stockDXMT = crossOver?.stockDXMTVersion
         let receipt = crossOver.flatMap { PatchReceipt.read($0.sharedSupport.appendingPathComponent(PatchedAppRegistry.receiptName)) }
         installedDXVK = receipt?.dxvkBuild.flatMap(DXVKLibrary.version(in:)) ?? crossOver?.installedDXVKVersion
         crossOverHasKosmicKrisp = crossOver?.hasKosmicKrisp == true

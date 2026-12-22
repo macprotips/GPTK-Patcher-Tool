@@ -85,10 +85,10 @@ enum DXMTLibrary {
             version = versionFromName(entries[0]) ?? version
         }
         guard isValid(payload) else {
-            throw PatchError.io("That archive doesn't contain a DXMT build. Expected a folder with x86_64-windows/d3d11.dll inside, like the dxmt-vX.XX-builtin.tar.gz from the DXMT releases page.")
+            throw PatchError.io("That archive doesn't contain a DXMT build. Expected a folder with x86_64-windows/d3d11.dll inside, like the .tar.gz from the DXMT releases page.")
         }
         guard let version else {
-            throw PatchError.io("Could not tell which DXMT version that archive is. Keep the release's original name, such as dxmt-v0.80-builtin.tar.gz.")
+            throw PatchError.io("Could not tell which DXMT version that archive is. Keep the release's original name, such as dxmt-v0.81.tar.gz.")
         }
 
         let target = directory.appendingPathComponent(version, isDirectory: true)
@@ -115,6 +115,15 @@ enum DXMTLibrary {
     static func remove(_ build: DXMTBuild) throws {
         guard build.path.path.hasPrefix(directory.path) else { return }
         try FileManager.default.removeItem(at: build.path)
+    }
+
+    /// Compares releases with the tags CrossOver's builds carry: "0.80" is older than
+    /// "0.80-477-gd7e6a00b", which is 477 changes later, and "0.81" is newer than both.
+    static func isOlder(_ version: String, than other: String) -> Bool {
+        func numbers(_ tag: String) -> [Int] {
+            tag.components(separatedBy: "-g")[0].split { ".-".contains($0) }.compactMap { Int($0) }
+        }
+        return numbers(version).lexicographicallyPrecedes(numbers(other))
     }
 
     /// "dxmt-v0.80-builtin.tar.gz" and "v0.80" both give "0.80".

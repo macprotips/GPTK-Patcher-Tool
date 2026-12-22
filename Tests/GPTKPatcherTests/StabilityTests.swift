@@ -457,6 +457,12 @@ extension StabilityTests {
         try Shell.check("/usr/bin/lipo", ["/usr/bin/true", "-thin", "x86_64", "-output", file.path])
         let approval = try XCTUnwrap(D3DMetalSafety.Downgrade(lib, replacing: current))
         XCTAssertNil(D3DMetalSafety.replacementIssue(lib, replacing: current, approved: approval))
+        // DXMT 0.81 brings ARM files to an Intel CrossOver, which is still an Intel one.
+        try fm.copyItem(at: parent.appendingPathComponent("dxmt"), to: parent.appendingPathComponent("dxmt.stock"))
+        try fm.createDirectory(at: parent.appendingPathComponent("dxmt/aarch64-windows"), withIntermediateDirectories: true)
+        XCTAssertNil(D3DMetalSafety.replacementIssue(lib, replacing: current, approved: approval))
+        try fm.removeItem(at: parent.appendingPathComponent("dxmt.stock"))
+        try fm.removeItem(at: parent.appendingPathComponent("dxmt/aarch64-windows"))
         for folder in ["aarch64", "dxmt/aarch64-windows", "wine/aarch64-windows", "wine/aarch64-unix"] {
             let location = parent.appendingPathComponent(folder)
             try fm.createDirectory(at: location, withIntermediateDirectories: true)
@@ -1916,6 +1922,11 @@ extension StabilityTests {
         XCTAssertEqual(NotProton.linkedApps(in: [root], runners: runners).map(\.path), [preview.path, original.path])
         XCTAssertFalse(NotProton.linkedApps(in: [root], runners: runners).contains { $0.path == duplicate.path })
         XCTAssertEqual(NotProton.linkedApps(in: [root], runners: root.appendingPathComponent("none")), [], "nothing set up yet")
+
+        // One added to NotProton by hand comes first, whatever it is called and wherever it is.
+        let elsewhere = root.appendingPathComponent("elsewhere")
+        let byHand = try makeNotProtonCandidate("Games", loader: "build-26.3", in: elsewhere)
+        XCTAssertEqual(NotProton.linkedApps(in: [root], manual: [byHand, original], runners: runners).map(\.path), [byHand.path, preview.path])
     }
 
     /// A runner as NotProton leaves it: its own loader, with the original kept beside it.
@@ -2015,6 +2026,42 @@ extension StabilityTests {
         XCTAssertFalse(fm.fileExists(atPath: other.appendingPathComponent("gptkpatcher-receipt.json").path), "another CrossOver's runner is not touched")
         let leftovers = try fm.subpathsOfDirectory(atPath: copy.path).filter { $0.hasSuffix(".new") || $0.hasSuffix(".old") }
         XCTAssertEqual(leftovers, [])
+    }
+
+    /// NotProton clones a runner for games that use a plugin and only builds the clone again when
+    /// its own files change, so one left behind would keep the old patch.
+    func testAnUpdateRemovesPluginCopiesOfTheRunner() throws {
+        let (app, kit) = try fixture()
+        let copy = try runner(app.build)
+        let runners = root.appendingPathComponent("runners")
+        let result = try PatchJob(request: request(app, kit, mode: .inPlace), log: { _ in }).run()
+        XCTAssertTrue(try NotProton.update(from: result, in: runners, isRunning: { _ in false }))
+
+        let plugin = runners.appendingPathComponent("crossover-\(app.build)+plugin@0123456789ab")
+        let another = runners.appendingPathComponent("crossover-\(app.build).1+plugin@0123456789ab")
+        for folder in [plugin, another] { try fm.copyItem(at: copy.deletingLastPathComponent(), to: folder) }
+        XCTAssertFalse(NotProton.isBehind(result, runners: [copy]), "made from the patched runner")
+        _ = try write("{}", "runners/\(plugin.lastPathComponent)/CrossOver/gptkpatcher-receipt.json")
+        XCTAssertTrue(NotProton.isBehind(result, runners: [copy]), "made before the patch")
+
+        XCTAssertTrue(try NotProton.update(from: result, in: runners, isRunning: { _ in false }))
+        XCTAssertEqual(try fm.contentsOfDirectory(atPath: runners.path).sorted(),
+                       ["crossover-\(app.build)", another.lastPathComponent].sorted(), "another build's is not touched")
+        XCTAssertFalse(NotProton.isBehind(result, runners: [copy]))
+    }
+
+    func testAGameRunningFromAPluginCopyCountsAsRunning() throws {
+        let copy = root.appendingPathComponent("runners/crossover-26.2/CrossOver")
+        let tool = root.appendingPathComponent("runners/crossover-26.2+plugin@0123456789ab/CrossOver/sleep")
+        try fm.createDirectory(at: tool.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try fm.copyItem(at: URL(fileURLWithPath: "/bin/sleep"), to: tool)
+        XCTAssertFalse(NotProton.isRunning(from: copy))
+        let game = Process()
+        game.executableURL = tool
+        game.arguments = ["30"]
+        try game.run()
+        defer { game.terminate(); game.waitUntilExit() }
+        XCTAssertTrue(NotProton.isRunning(from: copy))
     }
 
     func testNotProtonIsBehindUntilItsCopyIsUpdated() throws {
@@ -2140,6 +2187,14 @@ extension StabilityTests {
         XCTAssertEqual(app.installedDXMTVersion, "0.72-25-gf35d839")
         try Data("junk\0v0.80\0more".utf8).write(to: dll)
         XCTAssertEqual(app.installedDXMTVersion, "0.80")
+        try Data("junk\0v0.80-477-gd7e6a00b\0more".utf8).write(to: dll)
+        try fm.copyItem(at: app.sharedSupport.appendingPathComponent("lib/dxmt"), to: app.sharedSupport.appendingPathComponent("lib/dxmt.stock"))
+        try Data("junk\0v0.80\0more".utf8).write(to: dll)
+        XCTAssertEqual(app.stockDXMTVersion, "0.80-477-gd7e6a00b", "what it came with, not what a patch put in")
+        for (version, other, older) in [("0.80", "0.80-477-gd7e6a00b", true), ("0.81", "0.80-477-gd7e6a00b", false),
+                                        ("0.80", "0.72-25-gf35d839", false), ("0.80", "0.80", false), ("0.9", "0.72", true)] {
+            XCTAssertEqual(DXMTLibrary.isOlder(version, than: other), older, "\(version) and \(other)")
+        }
     }
 
     func testAnUpdateWaitsForNotProtonsOwnLock() throws {
@@ -2424,6 +2479,26 @@ extension StabilityTests {
         }
         XCTAssertFalse(app.hasKosmicKrisp)
         try assertSigned(app.url)
+    }
+
+    @MainActor
+    func testASwappedVulkanDriverSaysWhatItBreaksWithoutBlockingThePatch() throws {
+        let (app, _) = try fixture()
+        try addStockDXVK(to: app)
+        let dll = dxvkDir(app.url).appendingPathComponent("x86_64-windows/d3d11.dll")
+        let engine = PatchEngine(bottles: [])
+        engine.selectedMoltenVK = MoltenVKLibrary.list().first
+        try XCTSkipIf(engine.selectedMoltenVK == nil, "no MoltenVK build in the library")
+        for (marker, needsDXVK) in [("cxaddon-1.10.3-1-25-g737aacd\0", true), ("", false)] {
+            try Data((marker + "Failed to create Vulkan 1.1 instance").utf8).write(to: dll)
+            engine.crossOver = try CrossOverBundle(url: app.url)
+            let note = try XCTUnwrap(engine.vulkanNote)
+            XCTAssertTrue(note.contains("DXMT"), note)
+            XCTAssertEqual(note.contains("DXVK"), needsDXVK, note)
+            XCTAssertNil(engine.vulkanIssue)
+        }
+        engine.selectedMoltenVK = nil
+        XCTAssertNil(engine.vulkanNote)
     }
 
     func testSikarugirDXVKRunsOnAKosmicKrispWithoutFillModeNonSolid() throws {

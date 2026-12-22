@@ -28,7 +28,7 @@ struct WhatChangesPopover: View {
         bullet("Adds KosmicKrisp when you choose it. Turn it on for each game with KosmicKrisp….")
         bullet("Adds the file DLSS games look for. Turn DLSS on per game in NotProton's panel in Steam.")
         bullet("Signs the patched app so macOS opens it.")
-        bullet("D3DMetal only runs on NotProton's Rosetta version, not the FEX one.")
+        bullet("On NotProton's ARM64 versions, D3DMetal needs NotProton 1.3.1 or later and GPTK 4 beta 4 or later.")
         bullet("Choose the graphics backend in NotProton for each game. CrossOver's bottle settings don't apply there.")
     }
 

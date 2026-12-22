@@ -74,14 +74,18 @@ DXVK runs games whose bottle is set to DXVK in CrossOver, or that are set to DXV
 panel. Get the `dxvk-v….tar.gz` file from [Gcenx's DXVK](https://github.com/Sikarugir-App/dxvk/releases).
 1.10.3 runs on MoltenVK; 2.x and later need KosmicKrisp.
 
+After swapping in a MoltenVK or KosmicKrisp build, set 32-bit DirectX 10 and 11 games to DXMT.
+On CrossOver's *Auto* setting many won't start. DXVK games need Gcenx's DXVK too, because the
+DXVK that comes with CrossOver only runs on CrossOver's own MoltenVK.
+
 KosmicKrisp is LunarG's Vulkan driver for Apple Silicon and needs macOS 26 or later. Get
 `kosmickrisp-x86_64.zip` from [Gcenx's KosmicKrisp](https://github.com/Sikarugir-App/mesa-kosmickrisp/releases).
 The app tests each build on your GPU when you add it, and tells you if a DXVK and KosmicKrisp pair
 won't work together.
 
-In CrossOver Preview's ARM64 bottles, swapped DXMT and DXVK builds aren't used: those bottles keep
-CrossOver's own DXMT, and use Wine's own graphics instead of DXVK. KosmicKrisp works with
-CrossOver 26.3, not Preview.
+CrossOver Preview comes with a newer DXMT than 0.80, and 32-bit games don't draw with 0.80 there.
+Leave DXMT on *Unchanged* or use a newer release. In Preview's ARM64 bottles, only 32-bit games
+use DXVK. KosmicKrisp works with CrossOver 26.3, not Preview.
 
 Choose KosmicKrisp in the Vulkan menu. In a patched CrossOver every game then uses it, and
 choosing a MoltenVK build takes it out again. Under NotProton, MoltenVK stays the default and

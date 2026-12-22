@@ -80,10 +80,12 @@ enum D3DMetalSafety {
             && !armFolders.contains { FileSafety.exists(stock.appendingPathComponent("wine/" + $0)) }
         // The Intel-only and dual Wine Previews can have identical build numbers
         // and identical universal toolkits. Check the other architecture slots.
+        // A newer DXMT release adds ARM files to any CrossOver, so ask what it came with.
+        let dxmt = FileSafety.exists(parent.appendingPathComponent("dxmt.stock")) ? "dxmt.stock/" : "dxmt/"
         let intelPreview = parent.lastPathComponent == "lib"
             && fm.isDirectory(parent.appendingPathComponent("x86_64"))
             && !FileSafety.exists(parent.appendingPathComponent("aarch64"))
-            && !armFolders.contains { FileSafety.exists(parent.appendingPathComponent("dxmt/" + $0)) }
+            && !armFolders.contains { FileSafety.exists(parent.appendingPathComponent(dxmt + $0)) }
             && fm.isDirectory(parent.appendingPathComponent("apple_gptk3"))
         let intelOnly = intelWine && (classic || intelPreview)
         if intelOnly { required = ["x86_64"] }
