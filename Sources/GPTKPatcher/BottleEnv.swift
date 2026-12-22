@@ -229,12 +229,18 @@ enum BottleEnv {
 
     private struct Server { let pid: Int32; let binary: String; let prefix: URL; let cxRoot: String? }
 
+    /// CrossOver Preview has one server per bottle type: wineserver-x86 and wineserver-arm64.
+    static func isServer(_ path: String) -> Bool {
+        let name = path.split(separator: "/").last ?? ""
+        return name == "wineserver" || name.hasPrefix("wineserver-")
+    }
+
     private static func servers() -> [Server] {
         guard let list = try? Shell.run("/bin/ps", ["-axo", "pid=,comm="]) else { return [] }
         var found: [Server] = []
         for line in list.stdout.split(separator: "\n") {
             let parts = line.trimmingCharacters(in: .whitespaces).split(separator: " ", maxSplits: 1)
-            guard parts.count == 2, parts[1].hasSuffix("/wineserver"), let pid = Int32(parts[0]) else { continue }
+            guard parts.count == 2, isServer(String(parts[1])), let pid = Int32(parts[0]) else { continue }
             guard let env = try? Shell.run("/bin/ps", ["-E", "-p", String(pid), "-o", "command="]),
                   let range = env.stdout.range(of: #"WINEPREFIX=(.+?)(?= [A-Za-z_][A-Za-z0-9_]*=|$)"#, options: .regularExpression) else { continue }
             let prefix = env.stdout[range].dropFirst("WINEPREFIX=".count).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -247,9 +253,15 @@ enum BottleEnv {
         return found
     }
 
-    /// Wine client processes (Windows programs and Wine helpers) that belong to a bottle: they
-    /// don't expose their environment, but their working directory or an open file (the program
-    /// itself, DLLs) lies inside the bottle, which `lsof` can report.
+    /// Wine shows a program under its Windows path or a bare name; Mac programs have a full path.
+    private static func mayBeWine(_ path: String) -> Bool {
+        let command = path.lowercased()
+        return !path.hasPrefix("/") || command.hasSuffix(".exe") || command.contains("wine")
+    }
+
+    /// Wine client processes (Windows programs and Wine helpers) that belong to a bottle. They
+    /// don't expose their environment, but `lsof` shows files they hold in the bottle or in its
+    /// wineserver's folder, which stay open after the wineserver has gone.
     private static func clientPIDs(inPrefix prefix: URL) -> [Int32] {
         guard let list = try? Shell.run("/bin/ps", ["-axo", "pid=,comm="]) else { return [] }
         var pids: [Int32] = []
@@ -257,19 +269,19 @@ enum BottleEnv {
         for line in list.stdout.split(separator: "\n") {
             let parts = line.trimmingCharacters(in: .whitespaces).split(separator: " ", maxSplits: 1)
             guard parts.count == 2, let pid = Int32(parts[0]), pid != me else { continue }
-            let command = parts[1].lowercased()
-            if command.hasSuffix(".exe") || (command.contains("wine") && !command.hasSuffix("/wineserver")) { pids.append(pid) }
+            let command = String(parts[1])
+            if mayBeWine(command), !isServer(command) { pids.append(pid) }
         }
         guard !pids.isEmpty,
               let out = try? Shell.run("/usr/sbin/lsof", ["-Fpn", "-p", pids.map(String.init).joined(separator: ",")]) else { return [] }
-        let root = prefix.path
+        let roots = [prefix.path] + (BottleConfigLock.id(of: prefix).map { ["/private/tmp/.wine-\(getuid())/server-" + $0] } ?? [])
         var matched = Set<Int32>()
         var current: Int32?
         for line in out.stdout.split(separator: "\n") {
             if line.hasPrefix("p") { current = Int32(line.dropFirst()) }
             else if line.hasPrefix("n"), let pid = current {
                 let path = line.dropFirst()
-                if path == root || path.hasPrefix(root + "/") { matched.insert(pid) }
+                if roots.contains(where: { path == $0 || path.hasPrefix($0 + "/") }) { matched.insert(pid) }
             }
         }
         return matched.sorted()
@@ -326,8 +338,7 @@ enum BottleEnv {
             let name = String(path.split(whereSeparator: { "\\/".contains($0) }).last ?? Substring(path))
             let process = AppProcess(pid: pid, name: name, seconds: elapsedSeconds(String(parts[1])))
             if path.hasPrefix(root) { found.append(process); continue }
-            let command = path.lowercased()
-            if command.hasSuffix(".exe") || command.contains("wine") { candidates.append(process) }
+            if mayBeWine(path) { candidates.append(process) }
         }
         guard !candidates.isEmpty else { return found.sorted { $0.name < $1.name } }
         // Generous: lsof walks every open file of every candidate, and a machine running Steam

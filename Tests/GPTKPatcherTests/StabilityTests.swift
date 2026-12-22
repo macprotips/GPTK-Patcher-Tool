@@ -2251,6 +2251,12 @@ extension StabilityTests {
         let closing = failure([process(#"C:\windows\system32\services.exe"#, 5), process(#"C:\windows\system32\plugplay.exe"#, 5)])
         XCTAssertEqual(closing?.localizedDescription,
                        "A CrossOver bottle is still closing in the background. Wait a few seconds, then try again.")
+        for server in ["wineserver", "wineserver-x86", "wineserver-arm64"] {
+            XCTAssertTrue(BottleEnv.isServer("/A/CrossOver Preview.app/bin/" + server))
+            let closing = try XCTUnwrap(failure([process(server, 3)])).localizedDescription
+            XCTAssertTrue(closing.contains("still closing"), closing)
+        }
+        XCTAssertFalse(BottleEnv.isServer("/A/bin/wine"))
         guard case PatchError.leftoverServices = try XCTUnwrap(failure([process("services.exe", 400_000)])) else {
             return XCTFail("services running for days are left behind, not closing")
         }

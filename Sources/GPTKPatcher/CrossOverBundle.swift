@@ -92,13 +92,14 @@ struct CrossOverBundle: Sendable {
     /// Programs Wine runs for a bottle itself, not for anything the user opened.
     private static let bottleServices: Set<String> = [
         "services.exe", "plugplay.exe", "svchost.exe", "winedevice.exe", "rpcss.exe",
-        "explorer.exe", "conhost.exe", "rundll32.exe", "tabtip.exe", "wineserver",
+        "explorer.exe", "conhost.exe", "rundll32.exe", "tabtip.exe",
+        "wine", "wineloader", "wineboot.exe", "winewrapper.exe",
     ]
 
     /// Throws the reason a patch has to wait, from what is still running from this app.
     func explainRunning(_ running: [BottleEnv.AppProcess]) throws {
         let name = url.deletingPathExtension().lastPathComponent
-        let programs = running.filter { !Self.bottleServices.contains($0.name.lowercased()) }
+        let programs = running.filter { !Self.bottleServices.contains($0.name.lowercased()) && !BottleEnv.isServer($0.name) }
         if !running.isEmpty, programs.isEmpty {
             // A bottle keeps its services for a few seconds after the last program quits. Ones
             // still there minutes later lost their wineserver and stay until they are quit.

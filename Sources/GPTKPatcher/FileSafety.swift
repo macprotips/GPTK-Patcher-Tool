@@ -61,22 +61,26 @@ final class OperationLock {
 final class BottleConfigLock {
     private var fd: Int32 = -1
 
+    /// Wine and CrossOver both name a bottle's temporary files after its folder's device and inode.
+    static func id(of bottle: URL) -> String? {
+        var info = stat()
+        guard stat(bottle.path, &info) == 0 else { return nil }
+        return String(UInt32(bitPattern: info.st_dev), radix: 16) + "-" + String(info.st_ino, radix: 16)
+    }
+
     init(config: URL) throws {
         let folder = config.deletingLastPathComponent()
         let failure = PatchError.io("Cannot lock the \(folder.lastPathComponent) bottle. Check its location and permissions.")
         let temp = ProcessInfo.processInfo.environment["TMPDIR"].flatMap { $0.isEmpty ? nil : $0 } ?? "/tmp"
         let dir = URL(fileURLWithPath: temp).appendingPathComponent(".wine-\(geteuid())")
-        var prefix = stat()
-        guard stat(folder.path, &prefix) == 0,
+        guard let id = Self.id(of: folder),
               mkdir(dir.path, 0o700) == 0 || errno == EEXIST else { throw failure }
         let directory = open(dir.path, O_RDONLY | O_NOFOLLOW | O_DIRECTORY | O_CLOEXEC)
         guard directory >= 0 else { throw failure }
         defer { close(directory) }
         var info = stat()
         guard fstat(directory, &info) == 0, info.st_uid == geteuid(), info.st_mode & 0o077 == 0 else { throw failure }
-        let device = String(UInt32(bitPattern: prefix.st_dev), radix: 16)
-        let inode = String(prefix.st_ino, radix: 16)
-        let file = openat(directory, "bottle-\(device)-\(inode).lock", O_CREAT | O_RDWR | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0o600)
+        let file = openat(directory, "bottle-\(id).lock", O_CREAT | O_RDWR | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0o600)
         guard file >= 0 else { throw failure }
         guard fstat(file, &info) == 0, info.st_uid == geteuid(), info.st_mode & S_IFMT == S_IFREG else {
             close(file)
