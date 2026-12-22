@@ -302,8 +302,9 @@ enum HeadlessRunner {
             print(result.path)
             exit(0)
         } catch {
+            if error is CancellationError { FileHandle.standardError.write(Data("Cancelled. Nothing was changed.\n".utf8)); exit(130) }
             FileHandle.standardError.write(Data("error: \(error.localizedDescription)\n".utf8))
-            exit(error is CancellationError ? 130 : 1)
+            exit(1)
         }
     }
 }

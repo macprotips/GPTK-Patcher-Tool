@@ -1614,16 +1614,29 @@ final class StabilityTests: XCTestCase {
         XCTAssertFalse(fm.fileExists(atPath: app.globalConfig.appendingPathExtension("gptkpatcher.bak").path))
     }
 
-    func testInterruptedRepatchBackupIsNeverDeleted() throws {
+    func testAForceQuitPatchIsPutRightByTheNextOne() throws {
         let (app, kit) = try fixture()
         let first = try PatchJob(request: request(app, kit), log: { _ in }).run()
         let patched = try CrossOverBundle(url: first)
-        let previous = try patched.gptkDirectory().deletingLastPathComponent().appendingPathComponent(".apple_gptk.previous")
-        try fm.createDirectory(at: previous, withIntermediateDirectories: false)
-        let marker = previous.appendingPathComponent("recovery-file")
-        try Data("preserve".utf8).write(to: marker)
-        XCTAssertThrowsError(try PatchJob(request: request(patched, kit, mode: .inPlace), log: { _ in }).run())
-        XCTAssertEqual(try String(contentsOf: marker), "preserve")
+        let gptk = try patched.gptkDirectory()
+        let previous = gptk.deletingLastPathComponent().appendingPathComponent(".apple_gptk.previous")
+        let staged = gptk.deletingLastPathComponent().appendingPathComponent(".apple_gptk.new")
+        // Force quit after the swap: the finished GPTK is set aside and an unfinished one is in use.
+        try fm.moveItem(at: gptk, to: previous)
+        try Data("finished".utf8).write(to: previous.appendingPathComponent("marker"))
+        try fm.copyItem(at: kit.lib, to: gptk)
+        try fm.createDirectory(at: staged, withIntermediateDirectories: false)
+        // Even a patch that leaves GPTK alone puts it right.
+        let build = try moltenVKBuild()
+        let result = try PatchJob(request: request(patched, nil, mode: .inPlace, moltenVK: build), log: { _ in }).run()
+        let after = try CrossOverBundle(url: result).gptkDirectory()
+        XCTAssertEqual(try String(contentsOf: after.appendingPathComponent("marker"), encoding: .utf8), "finished")
+        let folder = after.deletingLastPathComponent()
+        for name in [previous.lastPathComponent, staged.lastPathComponent] {
+            XCTAssertFalse(fm.fileExists(atPath: folder.appendingPathComponent(name).path), name)
+        }
+        XCTAssertTrue(fm.fileExists(atPath: folder.appendingPathComponent("apple_gptk.stock").path))
+        try assertSigned(result)
     }
 
     func testAChildInheritingOutputDoesNotHoldTheCommandOpen() throws {

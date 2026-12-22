@@ -255,6 +255,7 @@ struct PatchJob {
         // 3. Swap apple_gptk, when a toolkit was chosen.
         onStep(.installing)
         try token.checkpoint()
+        if let current = try? copy.gptkDirectory() { try clearUnfinishedPatch(at: current, in: dst) }
         var outerGptkDir: URL?
         var outerStockBackup: URL?
         var outerPreviousPatch: URL?
@@ -267,14 +268,23 @@ struct PatchJob {
         if fm.isDirectory(gptkDir.deletingLastPathComponent().appendingPathComponent("apple_gptk3")) {
             log("Preserved apple_gptk3. Intel bottles requesting D3DMetal 3 can still load it. ARM64 bottles may fall back to Wine.")
         }
+        // Copied beside the current folder first, so a force quit never leaves half a toolkit in use.
+        let staged = Self.staged(beside: gptkDir)
+        defer { try? fm.removeItem(at: staged) }
+        try fm.createDirectory(at: staged, withIntermediateDirectories: false)
+        log("Copying GPTK \(toolkit.version) files from the library…")
+        try Shell.check("/bin/cp", ["-Rp", toolkit.lib.path + "/.", staged.path], token: token)
+        try? fm.removeItem(at: staged.appendingPathComponent("toolkit.json"))
+        try? fm.removeItem(at: staged.appendingPathComponent(ToolkitLibrary.documentsFolder))
+        try Shell.check("/bin/chmod", ["-R", "u+w", staged.path], token: token)
+        let stripped = try Quarantine.strip(under: staged, token: token)
+        if stripped > 0 { log("Removed the quarantine flag from \(stripped) copied item(s)") }
+
         if fm.fileExists(atPath: stockBackup.path) {
             // Patched before: the real stock is already backed up and the current folder is an
             // earlier patch. Set it aside until the new one is verified.
             log("Found an earlier patch; keeping the original \(stockBackup.lastPathComponent)")
-            let previous = gptkDir.deletingLastPathComponent().appendingPathComponent(".apple_gptk.previous")
-            guard !FileSafety.exists(previous) else {
-                throw PatchError.io("An interrupted patch left recovery files at \(previous.path). Keep that folder and restore it as apple_gptk before retrying, or start from a fresh CrossOver download.")
-            }
+            let previous = Self.setAside(beside: gptkDir)
             try fm.moveItem(at: gptkDir, to: previous)
             outerPreviousPatch = previous
             rollback = { restore(previous, to: gptkDir, what: "previous") }
@@ -283,15 +293,7 @@ struct PatchJob {
             log("Kept the stock GPTK as \(stockBackup.lastPathComponent)")
             rollback = { restore(stockBackup, to: gptkDir, what: "stock") }
         }
-
-        try fm.createDirectory(at: gptkDir, withIntermediateDirectories: false)
-        log("Copying GPTK \(toolkit.version) files from the library…")
-        try Shell.check("/bin/cp", ["-Rp", toolkit.lib.path + "/.", gptkDir.path], token: token)
-        try? fm.removeItem(at: gptkDir.appendingPathComponent("toolkit.json"))
-        try? fm.removeItem(at: gptkDir.appendingPathComponent(ToolkitLibrary.documentsFolder))
-        try Shell.check("/bin/chmod", ["-R", "u+w", gptkDir.path], token: token)
-        let stripped = try Quarantine.strip(under: gptkDir, token: token)
-        if stripped > 0 { log("Removed the quarantine flag from \(stripped) copied item(s)") }
+        try fm.moveItem(at: staged, to: gptkDir)
 
         // 4. Make sure nothing CrossOver relies on went missing, then add the DLSS aliases.
         try carryOverLooseExternalFiles(stock: stockBackup, new: gptkDir)
@@ -821,6 +823,24 @@ struct PatchJob {
     }
 
     // MARK: - Rollback
+
+    private static func staged(beside gptkDir: URL) -> URL {
+        gptkDir.deletingLastPathComponent().appendingPathComponent(".apple_gptk.new")
+    }
+
+    private static func setAside(beside gptkDir: URL) -> URL {
+        gptkDir.deletingLastPathComponent().appendingPathComponent(".apple_gptk.previous")
+    }
+
+    /// A force quit can leave these two folders. The one set aside is the last GPTK whose patch finished.
+    private func clearUnfinishedPatch(at gptkDir: URL, in app: URL) throws {
+        let staged = Self.staged(beside: gptkDir), previous = Self.setAside(beside: gptkDir)
+        if FileSafety.exists(staged) { try fm.removeItem(at: staged) }
+        guard FileSafety.exists(previous) else { return }
+        try FileSafety.requireContained(previous, in: app)
+        log("The last patch didn't finish. Putting back the GPTK from before it.")
+        if let failure = restore(previous, to: gptkDir, what: "previous").first { throw PatchError.io(failure) }
+    }
 
     /// Puts the set-aside toolkit folder back in place of the half-installed one.
     private func restore(_ kept: URL, to gptkDir: URL, what: String) -> [String] {
