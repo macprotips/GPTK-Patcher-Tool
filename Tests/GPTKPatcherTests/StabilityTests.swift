@@ -2083,6 +2083,8 @@ extension StabilityTests {
         let tool = root.appendingPathComponent("runners/crossover-26.2+plugin@0123456789ab/CrossOver/sleep")
         try fm.createDirectory(at: tool.deletingLastPathComponent(), withIntermediateDirectories: true)
         try fm.copyItem(at: URL(fileURLWithPath: "/bin/sleep"), to: tool)
+        // macOS kills a copied Apple program unless it is signed again.
+        try Shell.check("/usr/bin/codesign", ["-f", "-s", "-", tool.path])
         XCTAssertFalse(NotProton.isRunning(from: copy))
         let game = Process()
         game.executableURL = tool
@@ -2509,7 +2511,7 @@ extension StabilityTests {
         job.kosmicKrisp = kk
         job.kosmicKrispSupport = support
         XCTAssertThrowsError(try PatchJob(request: job, log: { _ in }).run()) { error in
-            XCTAssertTrue(error.localizedDescription.contains("fillModeNonSolid"), error.localizedDescription)
+            XCTAssertTrue(error.localizedDescription.contains("doesn't work with"), error.localizedDescription)
         }
         XCTAssertFalse(app.hasKosmicKrisp)
         try assertSigned(app.url)
@@ -2538,6 +2540,33 @@ extension StabilityTests {
         engine.selectedDXVK = nil
         engine.selectedMoltenVK = nil
         XCTAssertNil(engine.vulkanNote)
+    }
+
+    @MainActor
+    func testTheWindowSaysWhatIsLeftToDoAndWhatItCannotUse() throws {
+        let (app, _) = try fixture()
+        let engine = PatchEngine(bottles: [])
+        engine.destination = .crossOver
+        engine.crossOver = try CrossOverBundle(url: app.url)
+        XCTAssertNil(engine.nextStep)
+        engine.selectedDXVK = DXVKBuild(name: "dxvk-sarek-1.14.1", version: "1.14.1", runsOnMoltenVK: true, path: root, importedAt: Date())
+        XCTAssertTrue(try XCTUnwrap(engine.nextStep).hasPrefix("To use DXVK, choose it in the bottle's Graphics settings"))
+
+        let engineARM = PatchEngine(bottles: [])
+        engineARM.selectedMoltenVK = try moltenVKBuild()
+        engineARM.crossOver = try CrossOverBundle(url: app.url)
+        XCTAssertFalse(try XCTUnwrap(engineARM.vulkanNote).contains("ARM64"))
+        try fm.createDirectory(at: app.sharedSupport.appendingPathComponent("lib/wine/aarch64-unix"), withIntermediateDirectories: true)
+        engineARM.crossOver = try CrossOverBundle(url: app.url)
+        XCTAssertTrue(try XCTUnwrap(engineARM.nextStep).contains("ARM64"))
+
+        let notes = root.appendingPathComponent("notes.txt")
+        try Data("x".utf8).write(to: notes)
+        XCTAssertEqual(engine.receive([notes]), 0)
+        XCTAssertEqual(engine.unpackError, "notes.txt isn't something this app can use.")
+        engine.unpackError = nil
+        XCTAssertEqual(engine.receive([]), 0)
+        XCTAssertNil(engine.unpackError, "pasting text says nothing")
     }
 
     func testSikarugirDXVKRunsOnAKosmicKrispWithoutFillModeNonSolid() throws {
@@ -2571,7 +2600,7 @@ extension StabilityTests {
         swap.kosmicKrisp = kk
         swap.kosmicKrispSupport = support
         XCTAssertThrowsError(try PatchJob(request: swap, log: { _ in }).run()) {
-            XCTAssertTrue($0.localizedDescription.contains("fillModeNonSolid"), $0.localizedDescription)
+            XCTAssertTrue($0.localizedDescription.contains("doesn't work with"), $0.localizedDescription)
         }
     }
 

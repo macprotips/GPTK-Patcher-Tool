@@ -27,7 +27,8 @@ enum AppSigning {
         let result = try Shell.run("/usr/bin/codesign", ["--verify", "--strict", bundle.url.path], token: token)
         try token.checkpoint()
         guard result.status == 0 else {
-            throw PatchError.io("The original CrossOver's signature is invalid. Start with a fresh CrossOver download from CodeWeavers, then patch that copy. \(result.stderr.trimmingCharacters(in: .whitespacesAndNewlines))")
+            log(result.stderr.trimmingCharacters(in: .whitespacesAndNewlines))
+            throw PatchError.io("This CrossOver was changed after it was downloaded, or its first patch was cut off. Download CrossOver again and patch that copy.")
         }
         log("Verified the original CrossOver signature.")
     }

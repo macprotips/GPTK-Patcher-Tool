@@ -58,9 +58,7 @@ struct ContentView: View {
         .frame(width: width)
         // A file dropped anywhere in the window goes where it belongs, judged by what is in it.
         .dropDestination(for: URL.self) { urls, _ in
-            var accepted = false
-            for url in urls where engine.route(url) { accepted = true }
-            return accepted
+            engine.receive(urls) > 0
         } isTargeted: { windowTargeted = $0 }
         .overlay {
             if windowTargeted && !engine.isBusy {
@@ -183,9 +181,10 @@ struct ContentView: View {
     @ViewBuilder private var notices: some View {
         let stack = VStack(spacing: 8) {
             if !pathOverrides.isEmpty {
-                Notice(.warning, pathOverrides.contains { $0.compatibilityWarning != nil }
+                Notice(.warning, (pathOverrides.contains { $0.compatibilityWarning != nil }
                        ? "A bottle loads D3DMetal from its own path, which may fail after switching it to ARM64 or Intel."
-                       : "A bottle or game loads D3DMetal from its own path, not the one you patch in.") {
+                       : "A bottle or game loads D3DMetal from its own path, not the one you patch in.")
+                       + (engine.overrideBlocksPatch ? " Review it to continue." : "")) {
                     Button("Review…") { engine.frameworkResetMessage = nil; showFrameworkOverrides = true }
                 }
             } else if !unseenGPTK3Selections.isEmpty {
@@ -248,6 +247,9 @@ struct ContentView: View {
             VStack(alignment: .leading, spacing: 8) {
                 SectionLabel("Graphics Layers")
                 ComponentList(engine: engine)
+                if engine.crossOver != nil, !engine.hasSomethingToInstall {
+                    Text("Choose at least one to patch.").font(.caption).foregroundStyle(.secondary)
+                }
             }
             .padding(.top, 24)
 
@@ -417,6 +419,9 @@ struct ContentView: View {
             }
             .modifier(BoxChrome())
 
+            if let nextStep = engine.nextStep {
+                Notice(.info, nextStep).padding(.top, 20)
+            }
             if let build = engine.selectedMoltenVK?.catalogue {
                 SetupNote(engine: engine, build: build).padding(.top, 20)
             }

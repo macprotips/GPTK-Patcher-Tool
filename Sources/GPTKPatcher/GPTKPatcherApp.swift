@@ -5,7 +5,7 @@ import SwiftUI
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func application(_ application: NSApplication, open urls: [URL]) {
         Task { @MainActor in
-            for url in urls { PatchEngine.shared.route(url) }
+            PatchEngine.shared.receive(urls)
             NSApp.activate(ignoringOtherApps: true)
         }
     }

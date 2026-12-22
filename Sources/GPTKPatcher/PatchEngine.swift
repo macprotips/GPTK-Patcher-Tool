@@ -158,7 +158,11 @@ final class PatchEngine {
         !needsAppManagement && crossOver != nil && hasSomethingToInstall && importingImage == nil
             && importingDXMT == nil && importingDXVK == nil && importingVulkan == nil && !isBusy
             && compatibilityIssue == nil && dxvkIssue == nil && vulkanIssue == nil && unpacking == nil
-            && (selectedToolkit == nil || (!frameworkOverrides.contains { $0.blocksPatch(keeping: keptOverrides) } && frameworkScanError == nil))
+            && !overrideBlocksPatch && (selectedToolkit == nil || frameworkScanError == nil)
+    }
+    /// A toolkit waits until each custom D3DMetal path is removed or kept.
+    var overrideBlocksPatch: Bool {
+        selectedToolkit != nil && frameworkOverrides.contains { $0.blocksPatch(keeping: keptOverrides) }
     }
 
     /// CrossOver Preview comes with DXMT from after the 0.80 release, which draws nothing in
@@ -176,7 +180,7 @@ final class PatchEngine {
             return "This CrossOver has DXVK 2.x or later, which needs KosmicKrisp. Choose a DXVK 1.x build too, or keep KosmicKrisp."
         }
         if let build = selectedKosmicKrisp, build.runsDXVK2 == false, crossOverDXVKNeedsFillModeNonSolid {
-            return "\(build.displayName) lacks fillModeNonSolid, which this CrossOver's DXVK needs. Choose Gcenx's DXVK too."
+            return "\(build.displayName) doesn't work with this CrossOver's DXVK. Choose Gcenx's DXVK too."
         }
         return nil
     }
@@ -185,12 +189,23 @@ final class PatchEngine {
     /// games get by default, and CrossOver's DXVK don't start without them.
     var vulkanNote: String? {
         guard selectedMoltenVK != nil || selectedKosmicKrisp != nil else { return nil }
-        let note = "With this driver, set 32-bit DirectX 10 and 11 games to DXMT."
+        var note = "With this driver, set 32-bit DirectX 10 and 11 games to DXMT."
+        // Those run on Wine's own graphics, as 32-bit games do on Auto.
+        if crossOver?.hasARM64Wine == true { note += " In ARM64 bottles, don't set 64-bit games to DXVK." }
         if selectedDXVK == nil, crossOverDXVKNeedsFillModeNonSolid, !crossOverHasDXVK2 {
             return note + " For DXVK games, choose DXVK-Sarek too."
         }
         // Gcenx's 1.10.3 lifts that for DirectX 10 and 11 but not for 9.
         return (selectedDXVK?.version ?? installedDXVK) == "1.10.3" ? note + " DirectX 9 games set to DXVK need DXVK-Sarek." : note
+    }
+
+    /// What is left to do in CrossOver or NotProton once the chosen builds are in.
+    var nextStep: String? {
+        let layers = [selectedDXMT == nil ? nil : "DXMT", selectedDXVK == nil ? nil : "DXVK"].compactMap { $0 }
+        let use = layers.isEmpty ? nil : "To use \(layers.joined(separator: " or ")), choose it "
+            + (forNotProton ? "for each game in NotProton." : "in the bottle's Graphics settings in CrossOver.")
+        let parts = [use, vulkanNote].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " ")
     }
 
     /// Under NotProton a DXVK 2.x replaces DXVK for every game, but only games given KosmicKrisp
@@ -219,7 +234,7 @@ final class PatchEngine {
         // The library's record of the build, or what the receipt kept when it has gone from there.
         let runsDXVK2 = kosmicKrisp?.runsDXVK2 ?? (selectedKosmicKrisp == nil && selectedMoltenVK == nil ? installedKosmicKrispRunsDXVK2 : nil)
         if runsDXVK2 == false, build.needsFillModeNonSolid {
-            return "\(kosmicKrisp?.displayName ?? "This KosmicKrisp") lacks fillModeNonSolid, which \(build.displayName) needs. Use Gcenx's DXVK instead."
+            return "\(build.displayName) doesn't work with \(kosmicKrisp?.displayName ?? "this KosmicKrisp"). Use Gcenx's DXVK instead."
         }
         return nil
     }
@@ -521,8 +536,30 @@ final class PatchEngine {
     func pasteFromPasteboard() -> Int {
         let urls = (NSPasteboard.general.readObjects(forClasses: [NSURL.self],
                                                      options: [.urlReadingFileURLsOnly: true]) as? [URL]) ?? []
+        return receive(urls)
+    }
+
+    /// Routes files from a drop, a paste or the Dock, and says so when none can be used.
+    @discardableResult
+    func receive(_ urls: [URL]) -> Int {
+        guard !isBusy, unpacking == nil else { return 0 }
+        // One import runs at a time, so the rest wait for it.
         var accepted = 0
-        for url in urls where route(url) { accepted += 1 }
+        var waiting: [URL] = []
+        for url in urls {
+            if isBusy || unpacking != nil { waiting.append(url) } else if route(url) { accepted += 1 }
+        }
+        if !waiting.isEmpty {
+            Task { @MainActor in
+                while isBusy || unpacking != nil { try? await Task.sleep(for: .milliseconds(200)) }
+                receive(waiting)
+            }
+        }
+        if accepted == 0, let name = urls.first?.lastPathComponent {
+            unpackError = name.lowercased().hasSuffix(".app")
+                ? "NotProton uses the CrossOver it was set up with. To patch another one, go back and choose CrossOver."
+                : "\(name) isn't something this app can use."
+        }
         return accepted
     }
 
@@ -588,7 +625,7 @@ final class PatchEngine {
                 self.unpacking = nil
                 switch result {
                 case .success(let files) where !files.isEmpty:
-                    for file in files { self.route(file) }
+                    self.receive(files)
                 case .success:
                     self.unpackError = "\(url.lastPathComponent) holds nothing this app can use."
                 case .failure:
@@ -849,7 +886,7 @@ final class PatchEngine {
         do {
             frameworkOverrides = try D3DMetalOverrides.scan(app: app, bottles: inspectionBottles, forNotProton: forNotProton)
         } catch {
-            frameworkScanError = "Could not check framework overrides: \(error.localizedDescription)"
+            frameworkScanError = "Couldn't check your bottles for custom D3DMetal paths, so GPTK can't be patched yet. \(error.localizedDescription)"
         }
     }
 

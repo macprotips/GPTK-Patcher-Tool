@@ -195,7 +195,7 @@ struct PatchJob {
             let hasFillMode = request.kosmicKrisp.map(\.runsDXVK2)
                 ?? (request.moltenVK == nil ? previousReceipt?.kosmicKrispRunsDXVK2 : nil)
             if hasFillMode == false {
-                throw PatchError.io("\(request.kosmicKrisp?.displayName ?? "This CrossOver's KosmicKrisp") lacks fillModeNonSolid, which \(request.dxvk?.displayName ?? "its DXVK") needs. Use Gcenx's DXVK, or a KosmicKrisp build with fillModeNonSolid.")
+                throw PatchError.io("\(request.dxvk?.displayName ?? "This CrossOver's DXVK") doesn't work with \(request.kosmicKrisp?.displayName ?? "the KosmicKrisp in it"). Use Gcenx's DXVK instead.")
             }
         }
         // Taking KosmicKrisp out would leave a DXVK 2.x already in here with no driver it runs on.
