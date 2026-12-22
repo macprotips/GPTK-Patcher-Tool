@@ -19,7 +19,7 @@ struct ContentView: View {
     private let width: CGFloat = 720
     private let margin: CGFloat = 36
 
-    var body: some View {
+    private var page: some View {
         VStack(alignment: .leading, spacing: 0) {
             if engine.destination == nil {
                 ChoiceView(engine: engine)
@@ -44,8 +44,18 @@ struct ContentView: View {
         .padding(.top, engine.destination == nil ? 34 : 8)
         // A screen with a footer ends on its buttons, which sit closer to the edge.
         .padding(.bottom, engine.destination == nil ? 32 : 24)
-        .frame(width: width)
         .fixedSize(horizontal: false, vertical: true)
+    }
+
+    var body: some View {
+        ScrollView(.vertical) {
+            page
+                .background(GeometryReader { proxy in
+                    Color.clear.onChange(of: proxy.size.height, initial: true) { _, height in contentHeight = height }
+                })
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(width: width)
         // A file dropped anywhere in the window goes where it belongs, judged by what is in it.
         .dropDestination(for: URL.self) { urls, _ in
             var accepted = false
@@ -61,13 +71,9 @@ struct ContentView: View {
                     .accessibilityHidden(true)
             }
         }
-        .background(GeometryReader { proxy in
-            Color.clear.onChange(of: proxy.size.height, initial: true) { _, height in contentHeight = height }
-        })
-        // Only in the real window: previews and tests draw the view without one.
         .background {
+            WindowConfigurator(contentHeight: contentHeight, width: width)
             if loadsData {
-                WindowConfigurator(contentHeight: contentHeight, width: width)
                 PasteCatcher { engine.pasteFromPasteboard() }
             }
         }

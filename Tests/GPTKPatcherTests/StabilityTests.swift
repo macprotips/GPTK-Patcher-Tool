@@ -1613,6 +1613,40 @@ final class StabilityTests: XCTestCase {
     }
 
     @MainActor
+    func testTallPageScrollsToFooterAndShrinksAgain() throws {
+        let engine = PatchEngine(bottles: [])
+        engine.destination = .crossOver
+        engine.unpackError = String(repeating: "Could not unpack this file.\n", count: 200)
+        let view = NSHostingView(rootView: ContentView(engine: engine, loadsData: false))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 400),
+                              styleMask: [.titled, .fullSizeContentView], backing: .buffered, defer: false)
+        window.contentView = view
+        defer { window.contentView = nil }
+        window.center()
+        window.displayIfNeeded()
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.45))
+        window.displayIfNeeded()
+        let visible = try XCTUnwrap(window.screen).visibleFrame
+        XCTAssertEqual(window.frame.height, visible.height, accuracy: 1)
+        XCTAssertEqual(window.frame.minY, visible.minY, accuracy: 1)
+
+        func scrollView(in parent: NSView) -> NSScrollView? {
+            if let scroll = parent as? NSScrollView { return scroll }
+            return parent.subviews.lazy.compactMap { scrollView(in: $0) }.first
+        }
+        let scroll = try XCTUnwrap(scrollView(in: view))
+        let document = try XCTUnwrap(scroll.documentView)
+        XCTAssertGreaterThan(document.bounds.height, scroll.contentSize.height)
+        document.scroll(NSPoint(x: 0, y: document.bounds.maxY))
+        XCTAssertEqual(scroll.documentVisibleRect.maxY, document.bounds.maxY, accuracy: 1)
+
+        engine.destination = nil
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.45))
+        XCTAssertEqual(window.contentLayoutRect.height, view.fittingSize.height - view.safeAreaInsets.top, accuracy: 1)
+        XCTAssertLessThan(window.frame.height, visible.height)
+    }
+
+    @MainActor
     func testWindowStatesRenderAtUsableSizes() async throws {
         let (app, kit) = try fixture()
         let conf = try write("[EnvironmentVariables]\n", "demo/cxbottle.conf")
