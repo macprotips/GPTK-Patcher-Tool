@@ -165,7 +165,7 @@ final class PatchEngine {
     /// 32-bit games there.
     var dxmtIssue: String? {
         guard let build = selectedDXMT, let stock = stockDXMT, DXMTLibrary.isOlder(build.version, than: stock) else { return nil }
-        return "Older than the DXMT this CrossOver came with, and 32-bit games may not work with it."
+        return "Older than the DXMT this CrossOver came with. 32-bit games may not work, so choose Unchanged or a newer release."
     }
 
     /// Choosing MoltenVK takes KosmicKrisp out, which a DXVK 2.x already in this CrossOver needs.
