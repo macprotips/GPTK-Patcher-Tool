@@ -273,7 +273,7 @@ enum BottleEnv {
             if mayBeWine(command), !isServer(command) { pids.append(pid) }
         }
         guard !pids.isEmpty,
-              let out = try? Shell.run("/usr/sbin/lsof", ["-Fpn", "-p", pids.map(String.init).joined(separator: ",")]) else { return [] }
+              let out = try? Shell.run("/usr/sbin/lsof", ["-nP", "-Fpn", "-p", pids.map(String.init).joined(separator: ",")]) else { return [] }
         let roots = [prefix.path] + (BottleConfigLock.id(of: prefix).map { ["/private/tmp/.wine-\(getuid())/server-" + $0] } ?? [])
         var matched = Set<Int32>()
         var current: Int32?
@@ -341,9 +341,8 @@ enum BottleEnv {
             if mayBeWine(path) { candidates.append(process) }
         }
         guard !candidates.isEmpty else { return found.sorted { $0.name < $1.name } }
-        // Generous: lsof walks every open file of every candidate, and a machine running Steam
-        // or a browser has thousands.
-        guard let files = try? Shell.run("/usr/sbin/lsof", ["-Fpn", "-p", candidates.map { String($0.pid) }.joined(separator: ",")],
+        // Without -nP, lsof looks up a name for every network connection, which can take minutes.
+        guard let files = try? Shell.run("/usr/sbin/lsof", ["-nP", "-Fpn", "-p", candidates.map { String($0.pid) }.joined(separator: ",")],
                                          timeout: 90) else { return nil }
         // lsof groups its output: a "p<pid>" line, then the files that process holds.
         var current: String?
