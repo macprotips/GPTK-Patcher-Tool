@@ -1,0 +1,58 @@
+import XCTest
+@testable import GPTKPatcher
+
+/// Commands, backups, locks and download marks.
+extension StabilityTests {
+    func testFileBackupRestoresContentsPermissionsAndAbsentFiles() throws {
+        let existing = try write("old", "existing")
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: existing.path)
+        let new = root.appendingPathComponent("new")
+        let backup = try FileBackup()
+        try backup.capture(existing)
+        try backup.capture(new)
+        try Data("new".utf8).write(to: existing)
+        try Data().write(to: new)
+        XCTAssertTrue(backup.restore().isEmpty)
+        XCTAssertEqual(try String(contentsOf: existing), "old")
+        XCTAssertTrue(fm.isExecutableFile(atPath: existing.path))
+        XCTAssertFalse(fm.fileExists(atPath: new.path))
+    }
+
+    func testQuarantineRemovalIsCheckedAndCanBeRolledBack() throws {
+        let child = try write("payload", "bundle/file")
+        let bundle = child.deletingLastPathComponent()
+        try quarantine(bundle)
+        try quarantine(child)
+        let backup = try FileBackup()
+        XCTAssertEqual(try Quarantine.strip(under: bundle, backup: backup), 2)
+        XCTAssertTrue(backup.restore().isEmpty)
+        XCTAssertGreaterThan(getxattr(bundle.path, "com.apple.quarantine", nil, 0, 0, XATTR_NOFOLLOW), 0)
+        XCTAssertThrowsError(try Quarantine.strip(under: root.appendingPathComponent("missing")))
+    }
+
+    func testOperationLockRejectsConcurrentMutationAndUnlocks() throws {
+        let lock = try OperationLock(directory: root)
+        XCTAssertThrowsError(try OperationLock(directory: root))
+        lock.unlock()
+        XCTAssertNoThrow(try OperationLock(directory: root))
+    }
+
+    func testAChildInheritingOutputDoesNotHoldTheCommandOpen() throws {
+        let start = Date()
+        let result = try Shell.run("/bin/sh", ["-c", "sleep 2 & printf done"], timeout: 5)
+        XCTAssertEqual(result.stdout, "done")
+        XCTAssertLessThan(Date().timeIntervalSince(start), 1.5)
+    }
+
+    func testProcessTimeoutStopsTheChild() throws {
+        let start = Date()
+        XCTAssertThrowsError(try Shell.run("/bin/sleep", ["20"], timeout: 0.1))
+        XCTAssertLessThan(Date().timeIntervalSince(start), 5)
+    }
+
+    func testProcessCancellationPropagates() throws {
+        let token = CancellationToken()
+        DispatchQueue.global().asyncAfter(deadline: .now() + 0.1) { token.cancel() }
+        XCTAssertThrowsError(try Shell.check("/bin/sleep", ["20"], token: token)) { XCTAssertTrue($0 is CancellationError) }
+    }
+}

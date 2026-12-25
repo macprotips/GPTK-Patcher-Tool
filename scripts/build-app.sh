@@ -21,8 +21,8 @@ cp "$BIN" "$APP/Contents/MacOS/GPTKPatcher"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 printf 'APPL????' > "$APP/Contents/PkgInfo"
-# The MoltenVK build the app ships with, so a Vulkan game works without anyone hunting for a
-# library. Built by scripts/build-moltenvk.sh; set MOLTENVK_BUNDLE to package a different one.
+
+# The included MoltenVK, from scripts/build-moltenvk.sh. MOLTENVK_BUNDLE picks another build.
 BUNDLE_SRC="${MOLTENVK_BUNDLE:-}"
 if [ -z "$BUNDLE_SRC" ]; then
     BUNDLE_SRC="$(ls -td "$HOME/Library/Application Support/GPTKPatcher/MoltenVK-builds"/MoltenVK-standard-* 2>/dev/null | head -1)"
@@ -38,9 +38,8 @@ else
     echo "No MoltenVK build to package. Run scripts/build-moltenvk.sh standard first, or set MOLTENVK_BUNDLE." >&2
 fi
 
-# What KosmicKrisp needs from the app: the switch Wine loads in place of MoltenVK, and the
-# Vulkan loader between Wine and the driver. Built by scripts/build-vulkan-loader.sh; set
-# VULKAN_LOADER to package a different one.
+# What KosmicKrisp needs: the switch, and the Vulkan loader from scripts/build-vulkan-loader.sh.
+# VULKAN_LOADER picks another build.
 LOADER_SRC="${VULKAN_LOADER:-}"
 if [ -z "$LOADER_SRC" ]; then
     LOADER_SRC="$(ls -td "$HOME/Library/Application Support/GPTKPatcher/VulkanLoader-builds"/* 2>/dev/null | head -1)"
@@ -57,8 +56,7 @@ else
     echo "No Vulkan loader to package. Run scripts/build-vulkan-loader.sh first, or set VULKAN_LOADER." >&2
 fi
 
-# Nested code is signed first, as the notarized release build does, so the local app is put
-# together the same way.
+# Nested code has to be signed before the app.
 find "$APP/Contents/Resources" \( -name '*.dylib' -o -name vulkan-probe \) -print0 2>/dev/null |
     while IFS= read -r -d '' lib; do codesign --force --sign - "$lib"; done
 codesign --force --sign - "$APP" >/dev/null

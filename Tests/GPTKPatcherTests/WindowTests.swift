@@ -1,0 +1,273 @@
+import XCTest
+import SwiftUI
+@testable import GPTKPatcher
+
+/// The window and the choices made in it.
+extension StabilityTests {
+    /// A stored build packed as a release archive.
+    private func archive(of build: DXMTBuild) throws -> URL {
+        let out = root.appendingPathComponent("\(build.version).tar.gz")
+        try Shell.check("/usr/bin/tar", ["-czf", out.path, "-C", build.path.deletingLastPathComponent().path,
+                                         build.path.lastPathComponent])
+        return out
+    }
+
+    @MainActor
+    func testChoosingUnchangedSurvivesARefreshAndRemovingABuildDoesNotPickAnother() async throws {
+        let (_, kit) = try fixture()
+        let engine = PatchEngine(bottles: [])
+        engine.toolkits = [kit]
+        engine.selectToolkit(kit)
+        XCTAssertNotNil(engine.selectedToolkit)
+
+        engine.clearToolkit()
+        engine.refreshToolkits()
+        XCTAssertNil(engine.selectedToolkit, "a refresh must not undo Unchanged")
+        XCTAssertFalse(engine.hasSomethingToInstall)
+
+        // Removing the chosen build must not choose another.
+        let library = root.appendingPathComponent("dxmt-library")
+        let first = try dxmtBuild("0.80"), second = try dxmtBuild("0.81")
+        for build in [first, second] {
+            _ = try DXMTLibrary.importArchive(try archive(of: build), directory: library) { _ in }
+        }
+        engine.dxmtBuilds = DXMTLibrary.list(directory: library)
+        XCTAssertEqual(engine.dxmtBuilds.count, 2)
+        engine.selectDXMT(try XCTUnwrap(engine.dxmtBuilds.first { $0.version == "0.81" }))
+        engine.removeDXMT(try XCTUnwrap(engine.dxmtBuilds.first { $0.version == "0.81" }))
+        XCTAssertNil(engine.selectedDXMT, "removing the chosen build must not select a different one")
+    }
+
+    @MainActor
+    func testTallPageScrollsToFooterAndShrinksAgain() throws {
+        let engine = PatchEngine(bottles: [])
+        engine.destination = .crossOver
+        engine.unpackError = String(repeating: "Could not unpack this file.\n", count: 200)
+        let view = NSHostingView(rootView: ContentView(engine: engine, loadsData: false))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 400),
+                              styleMask: [.titled, .fullSizeContentView], backing: .buffered, defer: false)
+        window.contentView = view
+        defer { window.contentView = nil }
+        window.center()
+        window.displayIfNeeded()
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.45))
+        window.displayIfNeeded()
+        let visible = try XCTUnwrap(window.screen).visibleFrame
+        XCTAssertEqual(window.frame.height, visible.height, accuracy: 1)
+        XCTAssertEqual(window.frame.minY, visible.minY, accuracy: 1)
+
+        func scrollView(in parent: NSView) -> NSScrollView? {
+            if let scroll = parent as? NSScrollView { return scroll }
+            return parent.subviews.lazy.compactMap { scrollView(in: $0) }.first
+        }
+        let scroll = try XCTUnwrap(scrollView(in: view))
+        let document = try XCTUnwrap(scroll.documentView)
+        XCTAssertGreaterThan(document.bounds.height, scroll.contentSize.height)
+        document.scroll(NSPoint(x: 0, y: document.bounds.maxY))
+        XCTAssertEqual(scroll.documentVisibleRect.maxY, document.bounds.maxY, accuracy: 1)
+
+        engine.destination = nil
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.45))
+        XCTAssertEqual(window.contentLayoutRect.height, view.fittingSize.height - view.safeAreaInsets.top, accuracy: 1)
+        XCTAssertLessThan(window.frame.height, visible.height)
+    }
+
+    @MainActor
+    func testWindowStatesRenderAtUsableSizes() async throws {
+        let (app, kit) = try fixture()
+        let conf = try write("[EnvironmentVariables]\n", "demo/cxbottle.conf")
+        let engine = PatchEngine(bottles: [.init(name: "Demo", conf: conf)])
+        engine.destination = .crossOver
+        engine.setCrossOver(app.url)
+        engine.selectedToolkit = kit
+        engine.toolkits = [kit]
+        engine.useTemporaryOutputFolder(root)
+        engine.patchedApps = (0..<12).map {
+            PatchedApp(url: root.appendingPathComponent("CrossOver Patched \($0).app"), name: "CrossOver", gptkVersion: "4.0b2", patchedAt: nil)
+        }
+        let failure = Failure(title: "Couldn't patch CrossOver", message: "Could not remove download metadata from a file in CrossOver. Check that you own the app and can write to it. Recovery files are available in the location shown in Details.")
+        // The finish screen lists what the receipt says.
+        let patched = app.url
+        try Data("""
+            {"tool": "GPTKPatcher test", "date": "2026-01-01T00:00:00Z", "sourceCrossOver": "/x",
+             "sourceCrossOverVersion": "26.2", "gptkD3DMetalVersion": "4.0b2", "dxmtVersion": "0.80",
+             "moltenVKBuild": "standard", "environment": {}}
+            """.utf8).write(to: patched.appendingPathComponent(PatchedAppRegistry.receiptPath))
+        let states: [(String, Phase)] = [("ready", .idle), ("with-builds", .idle), ("override", .idle), ("signing", .running(.signing)), ("error", .failed(failure)), ("success", .done(patched)), ("first-launch", .idle)]
+        for (name, phase) in states {
+            engine.phase = phase
+            if name == "with-builds" {
+                engine.selectedDXMT = try dxmtBuild("0.80")
+                engine.selectMoltenVK(try moltenVKBuild())
+            }
+            try CXConfig.set(D3DMetalOverrides.key, to: name == "override" ? "/old/D3DMetal" : nil, in: conf)
+            engine.refreshFrameworkOverrides()
+            if name == "first-launch" {
+                try quarantine(app.url, value: "0083;1234;Safari;")
+                engine.setCrossOver(app.url)
+            }
+            for scheme in [ColorScheme.light, .dark] {
+                let view = NSHostingView(rootView: ContentView(engine: engine, loadsData: false).environment(\.colorScheme, scheme))
+                view.appearance = NSAppearance(named: scheme == .light ? .aqua : .darkAqua)
+                let size = view.fittingSize
+                XCTAssertEqual(size.width, 720)
+                // Has to fit a 13-inch Mac at 1440x900, which leaves about 847 points.
+XCTAssertLessThan(size.height, 840, "\(name) exceeds a typical laptop display height")
+                view.frame = NSRect(origin: .zero, size: size)
+                let window = NSWindow(contentRect: view.bounds, styleMask: .borderless, backing: .buffered, defer: false)
+                window.appearance = view.appearance
+                window.contentView = view
+                view.layoutSubtreeIfNeeded()
+                if ProcessInfo.processInfo.environment["GPTKPATCHER_SNAPSHOT_DIR"] != nil {
+                    window.orderFront(nil)
+                    try await Task.sleep(for: .milliseconds(150))
+                }
+                window.displayIfNeeded()
+                let bitmap = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+                view.cacheDisplay(in: view.bounds, to: bitmap)
+                if let directory = ProcessInfo.processInfo.environment["GPTKPATCHER_SNAPSHOT_DIR"] {
+                    let folder = URL(fileURLWithPath: directory)
+                    try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+                    let context = try XCTUnwrap(CGContext(data: nil, width: bitmap.pixelsWide, height: bitmap.pixelsHigh,
+                        bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                        bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+                    let bounds = CGRect(x: 0, y: 0, width: bitmap.pixelsWide, height: bitmap.pixelsHigh)
+                    context.setFillColor(CGColor(gray: scheme == .light ? 0.93 : 0.16, alpha: 1))
+                    context.fill(bounds)
+                    context.draw(try XCTUnwrap(bitmap.cgImage), in: bounds)
+                    let finalBitmap = NSBitmapImageRep(cgImage: try XCTUnwrap(context.makeImage()))
+                    try XCTUnwrap(finalBitmap.representation(using: .png, properties: [:]))
+                        .write(to: folder.appendingPathComponent("\(name)-\(scheme == .light ? "light" : "dark").png"))
+                }
+                window.orderOut(nil)
+                window.contentView = nil
+            }
+        }
+    }
+
+    @MainActor
+    func testBusyEngineRejectsInputsAndAnotherPatch() async throws {
+        let (app, kit) = try fixture()
+        let engine = PatchEngine(bottles: [])
+        engine.setCrossOver(app.url)
+        engine.selectedToolkit = kit
+        XCTAssertTrue(engine.isReady)
+        engine.phase = .running(.installing)
+        XCTAssertFalse(engine.isReady)
+        XCTAssertFalse(engine.route(root.appendingPathComponent("other.app")))
+        engine.importToolkit(from: root.appendingPathComponent("ignored.dmg"))
+        XCTAssertFalse(engine.isImporting)
+        engine.patch()
+        XCTAssertEqual(engine.phase, .running(.installing))
+    }
+
+    @MainActor func testOnlyAnInPlacePatchPointsAtAppManagement() {
+        let denied = NSError(domain: NSCocoaErrorDomain, code: CocoaError.fileWriteNoPermission.rawValue)
+        let target = URL(fileURLWithPath: "/Volumes/Games/CrossOver copy.app")
+        XCTAssertTrue(PatchEngine.failure(for: denied, destination: target, inPlace: true).needsPermission)
+        let copy = PatchEngine.failure(for: denied, destination: target, inPlace: false)
+        XCTAssertFalse(copy.needsPermission)
+        XCTAssertFalse(copy.message.contains("App Management"))
+    }
+
+    @MainActor
+    func testTheWindowSaysWhatIsLeftToDoAndWhatItCannotUse() throws {
+        let (app, _) = try fixture()
+        let engine = PatchEngine(bottles: [])
+        engine.destination = .crossOver
+        engine.crossOver = try CrossOverBundle(url: app.url)
+        XCTAssertNil(engine.nextStep)
+        engine.selectedDXVK = DXVKBuild(name: "dxvk-sarek-1.14.1", version: "1.14.1", runsOnMoltenVK: true, path: root, importedAt: Date())
+        XCTAssertTrue(try XCTUnwrap(engine.nextStep).hasPrefix("To use DXVK, choose it in the bottle's Graphics settings"))
+
+        let engineARM = PatchEngine(bottles: [])
+        engineARM.selectedMoltenVK = try moltenVKBuild()
+        engineARM.crossOver = try CrossOverBundle(url: app.url)
+        XCTAssertFalse(try XCTUnwrap(engineARM.vulkanNote).contains("ARM64"))
+        try fm.createDirectory(at: app.sharedSupport.appendingPathComponent("lib/wine/aarch64-unix"), withIntermediateDirectories: true)
+        engineARM.crossOver = try CrossOverBundle(url: app.url)
+        XCTAssertTrue(try XCTUnwrap(engineARM.nextStep).contains("ARM64"))
+
+        let notes = root.appendingPathComponent("notes.txt")
+        try Data("x".utf8).write(to: notes)
+        XCTAssertEqual(engine.receive([notes]), 0)
+        XCTAssertEqual(engine.unpackError, "notes.txt isn't something this app can use.")
+        engine.unpackError = nil
+        XCTAssertEqual(engine.receive([]), 0)
+        XCTAssertNil(engine.unpackError, "pasting text says nothing")
+    }
+
+    func testDroppedFilesGoToTheTileTheyBelongTo() throws {
+        XCTAssertEqual(PatchEngine.kind(of: try release("dxmt-v0.80-builtin", ["x86_64-windows/winemetal.dll": dll("m"),
+                                                                                "x86_64-windows/d3d11.dll": dll("d")])), .dxmt)
+        XCTAssertEqual(PatchEngine.kind(of: try release("dxvk-3.1.1", ["x64/d3d11.dll": dll("d")])), .dxvk)
+        XCTAssertEqual(PatchEngine.kind(of: try release("kk-x64", ["files/libvulkan_kosmickrisp.dylib": Data()])), .kosmicKrisp)
+        XCTAssertEqual(PatchEngine.kind(of: try release("MoltenVK-Detroit", ["libMoltenVK.dylib": Data()])), .moltenVK)
+        XCTAssertEqual(PatchEngine.kind(of: URL(fileURLWithPath: "/tmp/libMoltenVK.dylib")), .moltenVK)
+        XCTAssertNil(PatchEngine.kind(of: try release("photos", ["a.jpg": Data()])))
+        XCTAssertNil(PatchEngine.refusal(of: try release("photos", ["a.jpg": Data()])))
+        // Both hold files that look like a component build.
+        let crossOver = "CrossOver.app/Contents/SharedSupport/CrossOver/lib64/"
+        for (name, files, says) in [
+            ("crossover-27", [crossOver + "libMoltenVK.dylib": Data(), crossOver + "apple_gptk/external/D3DMetal.framework/D3DMetal": Data()], "Applications"),
+            ("GPTK", ["GPTK/external/D3DMetal.framework/D3DMetal": Data(), "GPTK/wine/x86_64-windows/d3d11.dll": dll("d")], ".dmg")
+        ] {
+            let archive = try release(name, files)
+            XCTAssertNil(PatchEngine.kind(of: archive), name)
+            XCTAssertTrue(try XCTUnwrap(PatchEngine.refusal(of: archive)).contains(says), name)
+        }
+        let cut = root.appendingPathComponent("cut.tar.gz")
+        try Data("not an archive".utf8).write(to: cut)
+        XCTAssertTrue(try XCTUnwrap(PatchEngine.refusal(of: cut)).contains("Download it again"))
+        XCTAssertEqual(LaunchOptions.setting(PatchEngine.kosmicKrispOption, to: "1", in: ""), "NOTPROTON_ENV_KOSMICKRISP=1 %command%")
+        XCTAssertEqual(LaunchOptions.setting(PatchEngine.kosmicKrispOption, to: nil, in: "NOTPROTON_ENV_KOSMICKRISP=1 %command% -dx11"),
+                       "%command% -dx11")
+    }
+
+    /// A CrossOver and Finder's resource forks in it are skipped.
+    func testAWrapperZipYieldsTheFilesInsideIt() throws {
+        let dxvk = try release("dxvk-3.1.1", ["x64/d3d11.dll": dll("d")])
+        let inside = root.appendingPathComponent("zip-contents")
+        try fm.createDirectory(at: inside.appendingPathComponent("__MACOSX"), withIntermediateDirectories: true)
+        try fm.createDirectory(at: inside.appendingPathComponent("CrossOver.app/Contents"), withIntermediateDirectories: true)
+        try fm.copyItem(at: dxvk, to: inside.appendingPathComponent("dxvk-3.1.1.tar.gz"))
+        try Data("image".utf8).write(to: inside.appendingPathComponent("Game_Porting_Toolkit.dmg"))
+        try Data("junk".utf8).write(to: inside.appendingPathComponent("__MACOSX/._Game_Porting_Toolkit.dmg"))
+        try Data("notes".utf8).write(to: inside.appendingPathComponent("README.txt"))
+        let found = PatchEngine.usableFiles(in: inside).map(\.lastPathComponent).sorted()
+        XCTAssertEqual(found, ["Game_Porting_Toolkit.dmg", "dxvk-3.1.1.tar.gz"])
+
+        // A .zip can also be the build itself.
+        let zip = root.appendingPathComponent("dxvk.zip")
+        try Shell.check("/usr/bin/ditto", ["-c", "-k", root.appendingPathComponent("releases/dxvk-3.1.1").path, zip.path])
+        XCTAssertEqual(PatchEngine.kind(of: zip), .dxvk)
+    }
+
+    @MainActor func testAddingMoltenVKReplacesAChosenKosmicKrisp() async throws {
+        let engine = PatchEngine()
+        engine.selectedKosmicKrisp = try kosmicKrisp().0
+        // Goes in the real library for a moment, so the name can't be one that is in use.
+        let name = "test-" + UUID().uuidString
+        let dylib = root.appendingPathComponent("\(name)/libMoltenVK.dylib")
+        try fm.createDirectory(at: dylib.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try fm.copyItem(at: URL(fileURLWithPath: "/usr/bin/true"), to: dylib)
+        engine.importMoltenVK(from: dylib)
+        while engine.isImporting { try await Task.sleep(for: .milliseconds(20)) }
+        let added = try XCTUnwrap(engine.selectedMoltenVK)
+        try MoltenVKLibrary.remove(added)
+        XCTAssertEqual(added.name, name)
+        XCTAssertNil(engine.selectedKosmicKrisp)
+    }
+
+    @MainActor func testChoosingAnotherToolkitClearsAFailedImport() async throws {
+        let (app, kit) = try fixture()
+        let engine = PatchEngine(bottles: [])
+        engine.setCrossOver(app.url)
+        engine.importToolkit(from: try write("not an image", "broken.dmg"))
+        while engine.isImporting { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertFalse(engine.isReady)
+        engine.selectToolkit(kit)
+        XCTAssertNil(engine.importingImage)
+        XCTAssertTrue(engine.isReady)
+    }
+}

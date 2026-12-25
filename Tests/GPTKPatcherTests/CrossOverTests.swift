@@ -1,0 +1,239 @@
+import XCTest
+@testable import GPTKPatcher
+
+/// Recognising a CrossOver, its bottles, and what is running from it.
+extension StabilityTests {
+    func testCustomSearchPathsIncludeManagedAndDeduplicateAliases() throws {
+        let (app, _) = try fixture()
+        let config = "[EnvironmentVariables]\nD3DMETAL_FRAMEWORK_PATH=/old\n"
+        _ = try write(config, "home/first/alex/test/cxbottle.conf")
+        _ = try write(config, "home/second/test/cxbottle.conf")
+        _ = try write(config, "home/admin/group/cxbottle.conf")
+        let home = root.appendingPathComponent("home")
+        let env = ["USER":"alex", "CX_BOTTLE_PATH":"~/first/${USER}:${HOME}/second:~/second:~/admin",
+                   "CX_MANAGED_BOTTLE_PATH":"~/admin"]
+        let preferred = try BottleEnv.discover(app: app, environment: ["CX_MANAGED_BOTTLE_PATH": "~/unused"],
+                                                home: home, preferredDirectory: "~/second")
+        XCTAssertEqual(preferred.map(\.name), ["test"])
+        let items = try D3DMetalOverrides.scan(app: app, environment: env, home: home)
+        XCTAssertEqual(items.count, 3)
+        let managed = try XCTUnwrap(items.first { $0.bottle?.managed == true })
+        XCTAssertThrowsError(try D3DMetalOverrides.reset(managed, app: app))
+        XCTAssertEqual(try BottleEnv.discover(app: app, environment: ["CX_BOTTLE_PATH":"/${UNKNOWN}/path"], home: home).filter { !$0.managed }, [],
+                       "a path that can't be resolved has no bottles, and does not stop the scan")
+        XCTAssertEqual(try BottleEnv.discover(app: app, environment: ["CX_BOTTLE_PATH":"${SPOT}/second", "SPOT": home.path], home: home).map(\.name),
+                       ["test"], "other variables come from the environment")
+    }
+
+    @MainActor
+    func testExternalCrossOverUpdateRefreshesVersionMetadataAndReadiness() throws {
+        let (app, kit) = try fixture()
+        let engine = PatchEngine(bottles: [])
+        engine.mode = .copy
+        engine.setCrossOver(app.url)
+        engine.selectToolkit(kit)
+        XCTAssertTrue(engine.isReady)
+        let info = app.url.appendingPathComponent("Contents/Info.plist")
+        var metadata = try XCTUnwrap(NSDictionary(contentsOf: info) as? [String: Any])
+        metadata["CFBundleShortVersionString"] = "27.0"
+        metadata["CFBundleVersion"] = "27.0.41428"
+        try plist(metadata, at: info)
+        try plist(["CFBundleShortVersionString": "4.0b4"],
+                  at: try app.gptkDirectory().appendingPathComponent("external/D3DMetal.framework/Versions/A/Resources/Info.plist"))
+        engine.windowBecameActive()
+        XCTAssertEqual(engine.installedD3DMetal, "4.0b4")
+        XCTAssertEqual(engine.crossOver?.version, "27.0")
+        XCTAssertEqual(engine.crossOver?.build, "27.0.41428")
+        XCTAssertTrue(engine.isReady)
+        XCTAssertTrue(engine.downgradeNotice?.contains("4.0b4") == true)
+        engine.clearCrossOver()
+        XCTAssertNil(engine.installedD3DMetal)
+    }
+
+    /// Needs a real CrossOver in GPTKPATCHER_TEST_CROSSOVER.
+    func testBottleLockIsTheOneCrossOverTakes() throws {
+        guard let path = ProcessInfo.processInfo.environment["GPTKPATCHER_TEST_CROSSOVER"] else {
+            throw XCTSkip("Set GPTKPATCHER_TEST_CROSSOVER to a CrossOver.app to check its bottle lock.")
+        }
+        let cx = URL(fileURLWithPath: path).appendingPathComponent("Contents/SharedSupport/CrossOver")
+        let bottle = root.appendingPathComponent("LockBottle")
+        _ = try write("[Bottle]\n", "LockBottle/cxbottle.conf")
+        let perl = Process()
+        perl.executableURL = URL(fileURLWithPath: "/usr/bin/perl")
+        perl.arguments = ["-I" + cx.appendingPathComponent("lib/perl").path, "-e",
+                          "use CXLog; use CXUtils; use CXBottle; $| = 1; my $l = CXBottle::lock_bottle($ARGV[0]); print($l ? \"locked\\n\" : \"failed\\n\"); sleep 30;",
+                          bottle.path]
+        perl.environment = ProcessInfo.processInfo.environment.merging(["CX_ROOT": cx.path]) { $1 }
+        let out = Pipe()
+        perl.standardOutput = out
+        try perl.run()
+        defer { if perl.isRunning { perl.terminate() } }
+        let line = String(decoding: out.fileHandleForReading.availableData, as: UTF8.self)
+        XCTAssertTrue(line.hasPrefix("locked"), line)
+        XCTAssertThrowsError(try BottleConfigLock(config: bottle.appendingPathComponent("cxbottle.conf"))) { error in
+            XCTAssertTrue(error.localizedDescription.contains("busy"), error.localizedDescription)
+        }
+        perl.terminate()
+        perl.waitUntilExit()
+        XCTAssertNoThrow(try BottleConfigLock(config: bottle.appendingPathComponent("cxbottle.conf")))
+    }
+
+    func testFirstLaunchCheckUsesApprovalRatherThanMissingLaunchHistory() throws {
+        let (app, _) = try fixture()
+        // Without a readable mark, there is no telling whether the app was opened.
+        XCTAssertNoThrow(try app.requireFirstLaunchApproval())
+        try quarantine(app.url, value: "0083;1234;Safari;")
+        XCTAssertThrowsError(try app.requireFirstLaunchApproval()) { error in
+            guard case PatchError.firstLaunchRequired = error else { return XCTFail("Unexpected error: \(error)") }
+        }
+        try quarantine(app.url, value: "01e3;1234;Safari;")
+        XCTAssertNoThrow(try app.requireFirstLaunchApproval())
+        try quarantine(app.url, value: "invalid-record")
+        XCTAssertNoThrow(try app.requireFirstLaunchApproval())
+    }
+
+    @MainActor
+    func testReaddingCrossOverAfterFirstLaunchClearsTheRejection() throws {
+        let (app, kit) = try fixture()
+        let engine = PatchEngine(bottles: [])
+        engine.selectedToolkit = kit
+        engine.setCrossOver(app.url)
+        XCTAssertTrue(engine.isReady)
+
+        try quarantine(app.url, value: "0083;1234;Safari;")
+        engine.phase = .done(app.url)
+        XCTAssertTrue(engine.route(app.url))
+        XCTAssertEqual(engine.phase, .idle)
+        XCTAssertNil(engine.crossOver)
+        XCTAssertFalse(engine.isReady)
+        XCTAssertEqual(engine.crossOverStatus, .failed("Open CrossOver once first."))
+        XCTAssertTrue(try XCTUnwrap(engine.crossOverInstructions).contains("drop it here again"))
+
+        // As macOS marks it once opened.
+        try quarantine(app.url, value: "01e3;1234;Safari;")
+        XCTAssertTrue(engine.route(app.url))
+        XCTAssertTrue(engine.isReady)
+        XCTAssertNil(engine.crossOverInstructions)
+
+        try quarantine(app.url, value: "0083;1234;Safari;")
+        engine.setCrossOver(app.url)
+        engine.clearCrossOver()
+        XCTAssertNil(engine.crossOverInstructions)
+        XCTAssertEqual(engine.crossOverStatus, .empty)
+    }
+
+    func testPatchRechecksFirstLaunchBeforeCreatingOrChangingFiles() throws {
+        let (app, kit) = try fixture()
+        let job = request(app, kit)
+        let before = try Data(contentsOf: app.globalConfig)
+        // Changed after it was selected.
+        try quarantine(app.url, value: "0083;1234;Safari;")
+        XCTAssertThrowsError(try PatchJob(request: job, log: { _ in }).run()) { error in
+            guard case PatchError.firstLaunchRequired = error else { return XCTFail("Unexpected error: \(error)") }
+        }
+        XCTAssertFalse(fm.fileExists(atPath: job.destination.path))
+        XCTAssertEqual(try Data(contentsOf: app.globalConfig), before)
+        XCTAssertFalse(fm.fileExists(atPath: try app.gptkDirectory().appendingPathExtension("stock").path))
+        try assertSigned(app.url)
+    }
+
+    func testACrossOverUpdateThatReplacedThePatchIsNoticed() throws {
+        let (app, kit) = try fixture()
+        let result = try PatchJob(request: request(app, kit), log: { _ in }).run()
+        let patched = try XCTUnwrap(PatchedAppRegistry.read(result))
+        XCTAssertEqual(patched.gptkVersion, "4.0b2")
+        XCTAssertFalse(patched.patchReplaced, "a patch that is still in place reads as intact")
+
+        // As after a CrossOver update, which brings back its own D3DMetal.
+        let info = try CrossOverBundle(url: result).gptkDirectory()
+            .appendingPathComponent("external/D3DMetal.framework/Versions/A/Resources/Info.plist")
+        try plist(["CFBundleShortVersionString": "3.0", "LSMinimumSystemVersion": "14.0"], at: info)
+        let after = try XCTUnwrap(PatchedAppRegistry.read(result))
+        XCTAssertEqual(after.gptkVersion, "3.0")
+        XCTAssertTrue(after.carries.contains("3.0"))
+        XCTAssertEqual(PatchedAppRegistry.components(at: result).first?.detail, "3.0")
+        XCTAssertTrue(after.patchReplaced, "the receipt says 4.0b2 and the app has 3.0")
+    }
+
+    func testACopyWithNoToolkitRecordedIsNeverCalledReplaced() throws {
+        // A patch without a toolkit has none to compare.
+        let (app, _) = try fixture()
+        let result = try PatchJob(request: request(app, nil, dxmt: try dxmtBuild("0.80")), log: { _ in }).run()
+        let patched = try XCTUnwrap(PatchedAppRegistry.read(result))
+        XCTAssertFalse(patched.patchReplaced)
+    }
+
+    func testTheInstalledDXMTVersionIsReadFromItsTag() throws {
+        let (app, _) = try fixture()
+        XCTAssertNil(app.installedDXMTVersion, "no tag in it")
+        let dll = app.sharedSupport.appendingPathComponent("lib/dxmt/x86_64-windows/d3d11.dll")
+        try Data("junk\0v0.72-25-gf35d839\0more".utf8).write(to: dll)
+        XCTAssertEqual(app.installedDXMTVersion, "0.72-25-gf35d839")
+        try Data("junk\0v0.80\0more".utf8).write(to: dll)
+        XCTAssertEqual(app.installedDXMTVersion, "0.80")
+        try Data("junk\0v0.80-477-gd7e6a00b\0more".utf8).write(to: dll)
+        try fm.copyItem(at: app.sharedSupport.appendingPathComponent("lib/dxmt"), to: app.sharedSupport.appendingPathComponent("lib/dxmt.stock"))
+        try Data("junk\0v0.80\0more".utf8).write(to: dll)
+        XCTAssertEqual(app.stockDXMTVersion, "0.80-477-gd7e6a00b", "what it came with, not what a patch put in")
+        for (version, other, older) in [("0.80", "0.80-477-gd7e6a00b", true), ("0.81", "0.80-477-gd7e6a00b", false),
+                                        ("0.80", "0.72-25-gf35d839", false), ("0.80", "0.80", false), ("0.9", "0.72", true)] {
+            XCTAssertEqual(DXMTLibrary.isOlder(version, than: other), older, "\(version) and \(other)")
+        }
+    }
+
+    @MainActor func testABottleStillClosingIsToldApartFromOneLeftBehind() throws {
+        let (app, _) = try fixture()
+        func process(_ path: String, _ seconds: Int) -> BottleEnv.AppProcess {
+            BottleEnv.AppProcess(pid: 1, name: String(path.split(separator: "\\").last!), seconds: seconds)
+        }
+        func failure(_ running: [BottleEnv.AppProcess]) -> Error? {
+            do { try app.explainRunning(running); return nil } catch { return error }
+        }
+        let closing = failure([process(#"C:\windows\system32\services.exe"#, 5), process(#"C:\windows\system32\plugplay.exe"#, 5)])
+        XCTAssertEqual(closing?.localizedDescription,
+                       "A CrossOver bottle is still closing in the background. Wait a few seconds, then try again.")
+        for server in ["wineserver", "wineserver-x86", "wineserver-arm64"] {
+            XCTAssertTrue(BottleEnv.isServer("/A/CrossOver Preview.app/bin/" + server))
+            let closing = try XCTUnwrap(failure([process(server, 3)])).localizedDescription
+            XCTAssertTrue(closing.contains("still closing"), closing)
+        }
+        XCTAssertFalse(BottleEnv.isServer("/A/bin/wine"))
+        guard case PatchError.leftoverServices = try XCTUnwrap(failure([process("services.exe", 400_000)])) else {
+            return XCTFail("services running for days are left behind, not closing")
+        }
+        XCTAssertTrue(try XCTUnwrap(failure([process("svchost.exe", 5), process(#"C:\Games\DOOMx64vk.exe"#, 5)]))
+            .localizedDescription.hasSuffix("Still running: DOOMx64vk.exe."), "a game is named, the services are not")
+        for error in [closing, failure([process("services.exe", 400_000)]), failure([process("Steam.exe", 5)])] {
+            XCTAssertTrue(PatchEngine.failure(for: try XCTUnwrap(error), destination: app.url).canQuit, "each offers Quit All")
+        }
+        XCTAssertFalse(PatchEngine.failure(for: PatchError.io("disk full"), destination: app.url).canQuit)
+        XCTAssertEqual(BottleEnv.elapsedSeconds("04-17:50:22"), 4 * 86_400 + 17 * 3600 + 50 * 60 + 22)
+        XCTAssertEqual(BottleEnv.elapsedSeconds("01:05"), 65)
+    }
+
+    func testEndingProcessesAsksThenForces() throws {
+        let polite = Process(), stubborn = Process()
+        polite.executableURL = URL(fileURLWithPath: "/bin/sleep"); polite.arguments = ["60"]
+        stubborn.executableURL = URL(fileURLWithPath: "/usr/bin/perl"); stubborn.arguments = ["-e", #"$SIG{TERM} = "IGNORE"; sleep 60"#]
+        try polite.run(); try stubborn.run()
+        Thread.sleep(forTimeInterval: 0.5) // let them start
+        BottleEnv.end([polite.processIdentifier, stubborn.processIdentifier])
+        polite.waitUntilExit(); stubborn.waitUntilExit()
+        XCTAssertEqual(polite.terminationReason, .uncaughtSignal)
+        XCTAssertEqual(polite.terminationStatus, SIGTERM)
+        XCTAssertEqual(stubborn.terminationStatus, SIGKILL)
+    }
+
+    func testOnlyBrokenWineLoaderFoldersAreRemoved() throws {
+        let temp = root.appendingPathComponent("T")
+        let ntdll = try write("ntdll", "app/ntdll.so")
+        for (name, target) in [("winetemp-1-2-3-0", ntdll.path), ("winetemp-4-5-6-0", "/Applications/Gone.app/ntdll.so")] {
+            try fm.createDirectory(at: temp.appendingPathComponent(name), withIntermediateDirectories: true)
+            try fm.createSymbolicLink(atPath: temp.appendingPathComponent("\(name)/ntdll.so").path, withDestinationPath: target)
+        }
+        try fm.createDirectory(at: temp.appendingPathComponent("winetemp-7-8-9-0"), withIntermediateDirectories: true)
+        try fm.createDirectory(at: temp.appendingPathComponent("unrelated"), withIntermediateDirectories: true)
+        XCTAssertEqual(WineTemp.removeBroken(in: temp), 1)
+        XCTAssertEqual(try fm.contentsOfDirectory(atPath: temp.path).sorted(), ["unrelated", "winetemp-1-2-3-0", "winetemp-7-8-9-0"])
+    }
+}

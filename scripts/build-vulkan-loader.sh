@@ -3,9 +3,7 @@
 #
 #   scripts/build-vulkan-loader.sh [--ref vulkan-sdk-1.4.363.0] [--out DIR]
 #
-# KosmicKrisp only exports the entry points a loader calls, and Wine looks for the ordinary
-# Vulkan ones, so the loader sits between them. A KosmicKrisp build may bring its own; this one
-# is used instead so every build is reached the same way.
+# Wine needs the loader to reach KosmicKrisp. It replaces any loader a KosmicKrisp build brings.
 set -euo pipefail
 
 ref="vulkan-sdk-1.4.363.0"

@@ -1,28 +1,11 @@
 #!/bin/bash
-# Builds MoltenVK with the small changes a game family needs, on top of current upstream.
+# Builds MoltenVK with the changes some games need to start, taken from squidbus's per-game
+# branches (Apache-2.0, same as MoltenVK).
 #
-#   scripts/build-moltenvk.sh standard [--ref v1.4.2] [--out DIR]
+#   scripts/build-moltenvk.sh <profile> [--ref v1.4.2] [--out DIR]
 #
-# Profiles:
 #   standard      Doom (2016), Wolfenstein II: The New Colossus, Detroit: Become Human
 #   doometernal   standard plus geometry shaders, wide lines and vertex-stage subgroups
-#
-# All three games refuse to create a device without shaderCullDistance and depthBounds, so those
-# are not per-engine after all and live in the standard profile. Doom Eternal is the only one
-# asking for more.
-#
-# Every profile also gets moltenvk/unbound-vertex-attributes.patch. Upstream fails to create a
-# pipeline when a shader reads a vertex attribute the pipeline never bound; the patch gives that
-# attribute a zero-stride dummy instead. Detroit needs it, and so does Doom (2016), which fails
-# on "Vertex attribute in_TexCoord1(4) is missing from the vertex descriptor" without it.
-#
-# Why this exists: these games ask Vulkan for capabilities Metal does not have and refuse to
-# create a device without them. Upstream MoltenVK answers honestly and the game quits; the
-# community forks answer differently but sit dozens of commits behind, so their shader
-# translation is too old to render these games correctly. Both halves are needed at once, so
-# the changes are kept here as edits and applied to whatever MoltenVK release is current.
-#
-# The edits are taken from squidbus's per-game MoltenVK branches (Apache-2.0, same as MoltenVK).
 set -euo pipefail
 
 profile="${1:-}"
@@ -42,18 +25,13 @@ case "$profile" in
 esac
 patches="$(cd "$(dirname "$0")/../moltenvk" && pwd)"
 
-
 command -v xcodebuild >/dev/null || { echo "Xcode is required to build MoltenVK." >&2; exit 1; }
 
-# The SDK is as much an input as the MoltenVK ref. Metal capabilities are settled at compile time,
-# so a library built against an older SDK reports an older GPU family on the same Mac and
-# advertises fewer Vulkan features; Doom then fails vkCreateDevice with FEATURE_NOT_PRESENT.
-# MoltenVK cannot report Metal 4 or MSL 4.0 unless it was built against the macOS 26 SDK or newer.
+# MoltenVK only offers the Metal features its SDK knows, and some games need those of macOS 26.
 sdk="$(xcrun --show-sdk-version)"
 sdk_major="${sdk%%.*}"
 min_sdk_major=26
-# Ask the compiler that will do the building, not just the command line tools: this is the exact
-# macro MoltenVK gates on, so it cannot disagree with what the build sees.
+# The macro MoltenVK itself checks, as the compiler sees it.
 sdk_macro="$(printf '#include <Availability.h>\n__MAC_OS_X_VERSION_MAX_ALLOWED\n' \
     | xcrun clang -E -xc - 2>/dev/null | tail -1 | tr -d '[:space:]')"
 case "$sdk_macro" in
@@ -76,9 +54,7 @@ echo "Cloning MoltenVK ${ref}…"
 git clone --quiet --depth 1 --branch "$ref" https://github.com/KhronosGroup/MoltenVK.git "$work"
 commit="$(git -C "$work" rev-parse --short HEAD)"
 
-# Shared by every profile: pipelines that read an unbound vertex attribute get a dummy rather
-# than failing. Two of the three changes Detroit needed are already merged upstream; this is the
-# one that is not.
+# Lets Doom (2016) and Detroit read vertex attributes they never bound. Upstream fails there.
 echo "Applying moltenvk/unbound-vertex-attributes.patch..."
 (cd "$work" && git apply "$patches/unbound-vertex-attributes.patch")
 
@@ -95,11 +71,10 @@ def edit(old, new):
                          "Check the profile against upstream before building.")
     source = source.replace(old, new)
 
-# Metal has no cull distance, and these games will not create a device without the feature bit.
-# maxCullDistances stays at 0, so nothing is promised beyond the capability itself.
+# These games won't start without this, though Metal has no cull distance. maxCullDistances stays 0.
 edit("    _features.shaderClipDistance = true;",
      "    _features.shaderClipDistance = true;\n    _features.shaderCullDistance = true;")
-# Metal's depth bounds test is behind private API; the games check the feature rather than use it.
+# The games check for this but don't use it.
 edit("    _features.depthBounds = _metalFeatures.depthBoundsTest;",
      "    _features.depthBounds = true;")
 
@@ -122,8 +97,7 @@ target="$out/MoltenVK-$profile-$ref"
 mkdir -p "$target"
 cp "$work/Package/Latest/MoltenVK/dynamic/dylib/macOS/libMoltenVK.dylib" "$target/"
 
-# What the library says about itself, rather than what the toolchain claimed before building.
-# Every architecture slice is checked: a fat library is only as good as its worst half.
+# Checks the SDK recorded in the library for each architecture.
 built_sdks="$(otool -l "$target/libMoltenVK.dylib" \
     | awk '/LC_BUILD_VERSION/ {found=1} found && $1 == "sdk" {print $2; found=0}' | sort -u)"
 [ -n "$built_sdks" ] || { echo "The built library records no SDK at all. Refusing to ship it." >&2; exit 1; }

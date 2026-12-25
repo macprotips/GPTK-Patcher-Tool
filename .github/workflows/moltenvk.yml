@@ -1,6 +1,4 @@
-# Builds the per-game MoltenVK libraries and attaches them to a release, so nobody has to
-# install Xcode and spend twenty minutes to play a Vulkan game. See scripts/build-moltenvk.sh
-# for what each profile changes and why.
+# Builds the MoltenVK libraries in scripts/build-moltenvk.sh and attaches them to a release.
 name: MoltenVK builds
 
 on:
@@ -16,12 +14,9 @@ on:
 
 jobs:
   build:
-    # macos-26 or newer only. MoltenVK settles its Metal support at compile time, so a library
-    # built against the macOS 15 SDK that macos-15 selects by default reports Metal 3 and MSL 3.2
-    # on a Metal 4 Mac. This image's default Xcode is 26.x, and the build script refuses anything
-    # older in case that changes.
+    # The macOS 26 SDK or newer is needed for Metal 4.
     runs-on: macos-26
-    # Only to attach the finished libraries to a release.
+    # For attaching the libraries to a release.
     permissions:
       contents: write
     strategy:
@@ -44,11 +39,10 @@ jobs:
         run: |
           dylib="$RUNNER_TEMP/builds/MoltenVK-${{ matrix.profile }}-${{ inputs.ref }}/libMoltenVK.dylib"
           lipo -info "$dylib"
-          # The SDK the library was built against, from the library itself.
           otool -l "$dylib" | awk '/LC_BUILD_VERSION/ {f=1} f && $1 == "sdk" {print "recorded SDK:", $2; f=0}'
           otool -l "$dylib" | awk '/LC_BUILD_VERSION/ {f=1} f && $1 == "sdk" {print $2; f=0}' \
             | while read -r v; do [ "${v%%.*}" -ge 26 ] || { echo "SDK $v is too old" >&2; exit 1; }; done
-          # Both architectures matter: CrossOver 26 loads the x86_64 slice, Preview also has arm64.
+          # CrossOver Preview needs arm64 as well.
           lipo -info "$dylib" | grep -q x86_64
           lipo -info "$dylib" | grep -q arm64
 

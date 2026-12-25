@@ -1,6 +1,5 @@
-// Starts a KosmicKrisp build the way Wine would and reports what it offers, so the app can tell
-// a working build from a broken one, and one that runs DXVK 2.x from one that cannot.
-// Usage: probe <folder holding libvulkan.1.dylib and kosmickrisp_icd.json>. Runs as x86_64.
+// Starts a KosmicKrisp build the way Wine would and prints what it supports.
+// Usage: probe <folder with libvulkan.1.dylib and kosmickrisp_icd.json>
 #include <dlfcn.h>
 #include <limits.h>
 #include <stdint.h>
