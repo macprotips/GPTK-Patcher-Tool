@@ -2569,6 +2569,29 @@ extension StabilityTests {
         XCTAssertNil(engine.unpackError, "pasting text says nothing")
     }
 
+    @MainActor
+    func testKosmicKrispIsRefusedOnPreviewBeforePatching() throws {
+        let (app, _) = try fixture()
+        let preview = root.appendingPathComponent("CrossOver Preview.app")
+        try fm.copyItem(at: app.url, to: preview)
+        try Shell.check("/usr/bin/plutil", ["-replace", "CFBundleName", "-string", "CrossOver Preview",
+                                            preview.appendingPathComponent("Contents/Info.plist").path])
+        // Preview keeps MoltenVK in lib/x86_64 and lib/aarch64, and nothing in lib64.
+        try? fm.removeItem(at: preview.appendingPathComponent("Contents/SharedSupport/CrossOver/lib64/libMoltenVK.dylib"))
+        let (kk, support) = try kosmicKrisp()
+        let engine = PatchEngine(bottles: [])
+        engine.crossOver = try CrossOverBundle(url: preview)
+        engine.selectedKosmicKrisp = kk
+        XCTAssertEqual(engine.vulkanIssue, "KosmicKrisp doesn't work with CrossOver Preview. Choose MoltenVK or leave Vulkan unchanged.")
+        XCTAssertFalse(engine.isReady)
+        var job = request(try CrossOverBundle(url: preview), nil)
+        job.kosmicKrisp = kk
+        job.kosmicKrispSupport = support
+        XCTAssertThrowsError(try PatchJob(request: job, log: { _ in }).run()) {
+            XCTAssertEqual($0.localizedDescription, engine.vulkanIssue)
+        }
+    }
+
     func testSikarugirDXVKRunsOnAKosmicKrispWithoutFillModeNonSolid() throws {
         let (app, _) = try fixture()
         try addStockDXVK(to: app)

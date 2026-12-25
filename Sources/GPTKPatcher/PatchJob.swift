@@ -785,10 +785,6 @@ struct PatchJob {
               fm.fileExists(atPath: support.appendingPathComponent(MoltenVKLibrary.dylibName).path) else {
             throw PatchError.io("This copy of GPTK Patcher Tool is missing its Vulkan loader. Download the app again.")
         }
-        let moltenVK = copy.sharedSupport.appendingPathComponent("lib64").appendingPathComponent(MoltenVKLibrary.dylibName)
-        guard fm.fileExists(atPath: moltenVK.path), fm.isDirectory(copy.kosmicKrispSwitch.deletingLastPathComponent()) else {
-            throw PatchError.io("This CrossOver keeps its Vulkan driver somewhere this app doesn't know, so KosmicKrisp can't be added to it.")
-        }
         let folder = copy.kosmicKrispFolder
         let switchFile = copy.kosmicKrispSwitch
         try FileSafety.requireContained(folder, in: bundle)

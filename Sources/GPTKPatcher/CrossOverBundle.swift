@@ -224,7 +224,7 @@ struct CrossOverBundle: Sendable {
         let fm = FileManager.default
         guard fm.fileExists(atPath: sharedSupport.appendingPathComponent("lib64/libMoltenVK.dylib").path),
               fm.isDirectory(kosmicKrispSwitch.deletingLastPathComponent()), !hasARM64Wine else {
-            return "KosmicKrisp doesn't work with this CrossOver. Choose MoltenVK or leave Vulkan unchanged."
+            return "KosmicKrisp doesn't work with \(isPreview ? "CrossOver Preview" : "this CrossOver"). Choose MoltenVK or leave Vulkan unchanged."
         }
         return nil
     }

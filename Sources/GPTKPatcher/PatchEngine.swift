@@ -220,7 +220,7 @@ final class PatchEngine {
     var dxvkIssue: String? {
         guard let build = selectedDXVK else { return nil }
         if !build.runsOnMoltenVK, crossOver?.kosmicKrispLayoutIssue != nil {
-            return "\(build.displayName) needs KosmicKrisp, which doesn't work with this CrossOver. Choose a DXVK 1.x build or leave DXVK unchanged."
+            return "\(build.displayName) needs KosmicKrisp, which doesn't work with \(crossOver?.isPreview == true ? "CrossOver Preview" : "this CrossOver"). Choose a DXVK 1.x build or leave DXVK unchanged."
         }
         let kosmicKrisp = selectedKosmicKrisp ?? (selectedMoltenVK == nil ? installedKosmicKrisp : nil)
         if !build.runsOnMoltenVK, kosmicKrisp == nil, selectedMoltenVK != nil || !crossOverHasKosmicKrisp {
