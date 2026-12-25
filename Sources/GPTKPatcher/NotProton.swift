@@ -312,7 +312,8 @@ enum NotProton {
 
     /// Where KosmicKrisp lives, relative to the runner. Not in the receipt's paths, since a
     /// removal has to reach the runner too.
-    static let kosmicKrispItems = ["lib/wine/x86_64-unix/libMoltenVK.dylib", "lib64/kosmickrisp"]
+    static let kosmicKrispItems = ["lib/wine/x86_64-unix/libMoltenVK.dylib", "lib/wine/aarch64-unix/libMoltenVK.dylib",
+                                   "lib64/kosmickrisp", "lib/x86_64/kosmickrisp", "lib/aarch64/kosmickrisp"]
 
     /// True when one of NotProton's copies of `app` does not carry the patch the app has.
     static func isBehind(_ app: URL, runners: [URL]) -> Bool {

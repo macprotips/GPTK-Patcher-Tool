@@ -177,7 +177,7 @@ struct PatchJob {
                 || request.dxvk != nil || request.kosmicKrisp != nil else {
             throw PatchError.io("Nothing to install: choose a Game Porting Toolkit, DXMT, DXVK or a Vulkan driver.")
         }
-        if request.kosmicKrisp != nil, let issue = src.kosmicKrispLayoutIssue { throw PatchError.io(issue) }
+        if let build = request.kosmicKrisp, let issue = src.kosmicKrispIssue(build) { throw PatchError.io(issue) }
         if let build = request.dxvk, !build.runsOnMoltenVK, request.kosmicKrisp == nil,
            request.moltenVK != nil || !src.hasKosmicKrisp {
             throw PatchError.io("\(build.displayName) needs KosmicKrisp, and this CrossOver would only have MoltenVK. Choose KosmicKrisp in the Vulkan menu too, or a DXVK 1.x build.")
@@ -773,7 +773,7 @@ struct PatchJob {
     }
 
     /// Puts the switch where Wine looks for MoltenVK first, and the loader, the driver and the
-    /// description the loader reads in lib64/kosmickrisp. MoltenVK itself is not touched.
+    /// description the loader reads beside MoltenVK, for each kind of bottle. MoltenVK itself is not touched.
     private func installKosmicKrisp(_ build: KosmicKrispBuild, in copy: CrossOverBundle, within bundle: URL,
                                     backup: FileBackup) throws {
         try token.checkpoint()
@@ -785,32 +785,38 @@ struct PatchJob {
               fm.fileExists(atPath: support.appendingPathComponent(MoltenVKLibrary.dylibName).path) else {
             throw PatchError.io("This copy of GPTK Patcher Tool is missing its Vulkan loader. Download the app again.")
         }
-        let folder = copy.kosmicKrispFolder
-        let switchFile = copy.kosmicKrispSwitch
-        try FileSafety.requireContained(folder, in: bundle)
-        try FileSafety.requireContained(switchFile, in: bundle)
-        try backup.capture(folder)
-        try backup.capture(switchFile)
-        if FileSafety.exists(folder) { try fm.removeItem(at: folder) }
-
         log("Copying \(build.displayName) from the library…")
-        try Shell.check("/bin/cp", ["-Rp", build.path.path + "/", folder.path], token: token)
-        try? fm.removeItem(at: folder.appendingPathComponent(KosmicKrispLibrary.manifestName))
-        // The loader shipped with this app, in place of any the build brought.
-        let loader = folder.appendingPathComponent(KosmicKrispLibrary.loaderName)
-        try? fm.removeItem(at: loader)
-        try fm.copyItem(at: support.appendingPathComponent(KosmicKrispLibrary.loaderName), to: loader)
-        try KosmicKrispLibrary.driverDescription(for: folder).write(to: folder.appendingPathComponent(KosmicKrispLibrary.icdName))
-        if FileSafety.exists(switchFile) { try fm.removeItem(at: switchFile) }
-        try fm.copyItem(at: support.appendingPathComponent(MoltenVKLibrary.dylibName), to: switchFile)
-        try Shell.check("/bin/chmod", ["-R", "u+w", folder.path], token: token)
-        try Quarantine.strip(under: folder, token: token)
-        try Quarantine.strip(under: switchFile, token: token)
+        for slot in copy.kosmicKrispSlots {
+            let (folder, switchFile) = (slot.folder, slot.switchFile)
+            for item in [folder, switchFile] {
+                try FileSafety.requireContained(item, in: bundle)
+                try backup.capture(item)
+                if FileSafety.exists(item) { try fm.removeItem(at: item) }
+            }
+            // Bottles this build has no driver for stay on MoltenVK.
+            guard let source = build.folder(for: slot.arch) else {
+                log("This build has no \(slot.arch) driver; those bottles keep MoltenVK.")
+                continue
+            }
+            try Shell.check("/bin/cp", ["-Rp", source.path + "/", folder.path], token: token)
+            for extra in [KosmicKrispLibrary.manifestName, "x86_64", "arm64"] {
+                try? fm.removeItem(at: folder.appendingPathComponent(extra))
+            }
+            // The loader shipped with this app, in place of any the build brought.
+            let loader = folder.appendingPathComponent(KosmicKrispLibrary.loaderName)
+            try? fm.removeItem(at: loader)
+            try fm.copyItem(at: support.appendingPathComponent(KosmicKrispLibrary.loaderName), to: loader)
+            try KosmicKrispLibrary.driverDescription(for: folder).write(to: folder.appendingPathComponent(KosmicKrispLibrary.icdName))
+            try fm.copyItem(at: support.appendingPathComponent(MoltenVKLibrary.dylibName), to: switchFile)
+            try Shell.check("/bin/chmod", ["-R", "u+w", folder.path], token: token)
+            try Quarantine.strip(under: folder, token: token)
+            try Quarantine.strip(under: switchFile, token: token)
+        }
         log("\(build.displayName) is in place beside MoltenVK.")
     }
 
     private func removeKosmicKrisp(from copy: CrossOverBundle, within bundle: URL, backup: FileBackup) throws {
-        for item in [copy.kosmicKrispSwitch, copy.kosmicKrispFolder] {
+        for item in copy.kosmicKrispSlots.flatMap({ [$0.switchFile, $0.folder] }) where FileSafety.exists(item) {
             try FileSafety.requireContained(item, in: bundle)
             try backup.capture(item)
             try fm.removeItem(at: item)

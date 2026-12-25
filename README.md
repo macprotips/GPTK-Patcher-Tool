@@ -82,12 +82,13 @@ DirectX 9 games there.
 
 KosmicKrisp is LunarG's Vulkan driver for Apple Silicon and needs macOS 26 or later. Get
 `kosmickrisp-x86_64.zip` from [Gcenx's KosmicKrisp](https://github.com/Sikarugir-App/mesa-kosmickrisp/releases).
+For CrossOver Preview's ARM64 bottles, add `kosmickrisp-arm64.zip` from the same release too.
 The app tests each build on your GPU when you add it, and tells you if a DXVK and KosmicKrisp pair
 won't work together.
 
 CrossOver Preview comes with a newer DXMT than 0.80, and 32-bit games don't draw with 0.80 there.
 Leave DXMT on *Unchanged* or use 0.81 or later. In Preview's ARM64 bottles, only 32-bit games
-use DXVK. KosmicKrisp works with CrossOver 26.3, not Preview.
+use DXVK.
 
 Choose KosmicKrisp in the Vulkan menu. In a patched CrossOver every game then uses it, and
 choosing a MoltenVK build takes it out again. Under NotProton, MoltenVK stays the default and

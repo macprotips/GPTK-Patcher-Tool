@@ -174,7 +174,7 @@ final class PatchEngine {
 
     /// Choosing MoltenVK takes KosmicKrisp out, which a DXVK 2.x already in this CrossOver needs.
     var vulkanIssue: String? {
-        if selectedKosmicKrisp != nil, let issue = crossOver?.kosmicKrispLayoutIssue { return issue }
+        if let build = selectedKosmicKrisp, let issue = crossOver?.kosmicKrispIssue(build) { return issue }
         guard selectedDXVK == nil else { return nil }
         if selectedMoltenVK != nil, crossOverHasKosmicKrisp, crossOverHasDXVK2 {
             return "This CrossOver has DXVK 2.x or later, which needs KosmicKrisp. Choose a DXVK 1.x build too, or keep KosmicKrisp."
@@ -191,7 +191,14 @@ final class PatchEngine {
         guard selectedMoltenVK != nil || selectedKosmicKrisp != nil else { return nil }
         var note = "With this driver, set 32-bit DirectX 10 and 11 games to DXMT."
         // Those run on Wine's own graphics, as 32-bit games do on Auto.
-        if crossOver?.hasARM64Wine == true { note += " In ARM64 bottles, don't set 64-bit games to DXVK." }
+        if crossOver?.hasARM64Wine == true {
+            if let build = selectedKosmicKrisp, !build.architectures.contains("arm64") {
+                let needsIt = selectedDXVK.map { !$0.runsOnMoltenVK } ?? crossOverHasDXVK2
+                note += " Add this build's arm64 file too, or ARM64 bottles " + (needsIt ? "can't use this DXVK." : "stay on MoltenVK.")
+            } else {
+                note += " In ARM64 bottles, don't set 64-bit games to DXVK."
+            }
+        }
         if selectedDXVK == nil, crossOverDXVKNeedsFillModeNonSolid, !crossOverHasDXVK2 {
             return note + " For DXVK games, choose DXVK-Sarek too."
         }
@@ -219,8 +226,8 @@ final class PatchEngine {
     /// a KosmicKrisp with fillModeNonSolid.
     var dxvkIssue: String? {
         guard let build = selectedDXVK else { return nil }
-        if !build.runsOnMoltenVK, crossOver?.kosmicKrispLayoutIssue != nil {
-            return "\(build.displayName) needs KosmicKrisp, which doesn't work with \(crossOver?.isPreview == true ? "CrossOver Preview" : "this CrossOver"). Choose a DXVK 1.x build or leave DXVK unchanged."
+        if !build.runsOnMoltenVK, let crossOver, crossOver.kosmicKrispIssue() != nil {
+            return "\(build.displayName) needs KosmicKrisp, which doesn't work with this CrossOver. Choose a DXVK 1.x build or leave DXVK unchanged."
         }
         let kosmicKrisp = selectedKosmicKrisp ?? (selectedMoltenVK == nil ? installedKosmicKrisp : nil)
         if !build.runsOnMoltenVK, kosmicKrisp == nil, selectedMoltenVK != nil || !crossOverHasKosmicKrisp {
@@ -866,7 +873,7 @@ final class PatchEngine {
         if crossOverHasKosmicKrisp {
             installedVulkan = "KosmicKrisp"
         } else {
-            installedVulkan = crossOver.flatMap { MoltenVKLibrary.version(of: $0.sharedSupport.appendingPathComponent("lib64/libMoltenVK.dylib")) }
+            installedVulkan = crossOver?.moltenVKSlots().first.flatMap(MoltenVKLibrary.version(of:))
                 .map { "MoltenVK \($0)" }
         }
         refreshFrameworkOverrides()

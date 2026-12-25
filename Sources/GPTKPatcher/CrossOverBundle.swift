@@ -217,20 +217,35 @@ struct CrossOverBundle: Sendable {
         DXVKLibrary.needsFillModeNonSolid(sharedSupport.appendingPathComponent("lib/dxvk/x86_64-windows/d3d11.dll"))
     }
 
-    /// Where Wine looks for its Vulkan driver before lib64: the switch goes here.
-    var kosmicKrispSwitch: URL { sharedSupport.appendingPathComponent("lib/wine/x86_64-unix/libMoltenVK.dylib") }
-    var kosmicKrispFolder: URL { sharedSupport.appendingPathComponent("lib64/kosmickrisp") }
-    var kosmicKrispLayoutIssue: String? {
+    /// One per kind of bottle: `switchFile` is where Wine looks for its Vulkan driver first, and
+    /// `folder`, beside CrossOver's MoltenVK, holds KosmicKrisp. CrossOver 26 has only the Intel one.
+    struct KosmicKrispSlot { let arch: String; let switchFile, folder: URL }
+    var kosmicKrispSlots: [KosmicKrispSlot] {
         let fm = FileManager.default
-        guard fm.fileExists(atPath: sharedSupport.appendingPathComponent("lib64/libMoltenVK.dylib").path),
-              fm.isDirectory(kosmicKrispSwitch.deletingLastPathComponent()), !hasARM64Wine else {
-            return "KosmicKrisp doesn't work with \(isPreview ? "CrossOver Preview" : "this CrossOver"). Choose MoltenVK or leave Vulkan unchanged."
+        func slot(_ arch: String, _ unix: String, _ lib: String) -> KosmicKrispSlot? {
+            let wine = sharedSupport.appendingPathComponent("lib/wine/\(unix)-unix")
+            let folder = sharedSupport.appendingPathComponent(lib)
+            guard fm.isDirectory(wine), fm.fileExists(atPath: folder.appendingPathComponent(MoltenVKLibrary.dylibName).path) else { return nil }
+            return KosmicKrispSlot(arch: arch, switchFile: wine.appendingPathComponent(MoltenVKLibrary.dylibName),
+                                   folder: folder.appendingPathComponent("kosmickrisp"))
+        }
+        if let intel = slot("x86_64", "x86_64", "lib64") { return [intel] }
+        return [slot("x86_64", "x86_64", "lib/x86_64"), slot("arm64", "aarch64", "lib/aarch64")].compactMap { $0 }
+    }
+    func kosmicKrispIssue(_ build: KosmicKrispBuild? = nil) -> String? {
+        guard kosmicKrispSlots.contains(where: { $0.arch == "x86_64" }) else {
+            return "KosmicKrisp doesn't work with this CrossOver. Choose MoltenVK or leave Vulkan unchanged."
+        }
+        if let build, !build.architectures.contains("x86_64") {
+            return "This KosmicKrisp build is for ARM64 bottles only. Add its x86_64 build too."
         }
         return nil
     }
 
     var hasKosmicKrisp: Bool {
-        FileManager.default.fileExists(atPath: kosmicKrispSwitch.path)
-            && FileManager.default.fileExists(atPath: kosmicKrispFolder.appendingPathComponent(KosmicKrispLibrary.icdName).path)
+        kosmicKrispSlots.contains {
+            FileManager.default.fileExists(atPath: $0.switchFile.path)
+                && FileManager.default.fileExists(atPath: $0.folder.appendingPathComponent(KosmicKrispLibrary.icdName).path)
+        }
     }
 }

@@ -13,6 +13,13 @@ struct KosmicKrispBuild: Identifiable, Hashable, Sendable {
     var id: String { name }
     var driver: URL { path.appendingPathComponent(KosmicKrispLibrary.driverName) }
 
+    /// The files for one processor type: the build's own folder, or the matching half added later.
+    func folder(for arch: String) -> URL? {
+        if MoltenVKLibrary.architectures(of: driver).contains(arch) { return path }
+        let half = path.appendingPathComponent(arch, isDirectory: true)
+        return KosmicKrispLibrary.isValid(half) ? half : nil
+    }
+
     var displayName: String { KosmicKrispLibrary.displayName(for: name) }
     var version: String? { KosmicKrispLibrary.version(in: name) }
     var menuTitle: String { name.lowercased().contains("maclauncher") ? "\(displayName), MacLauncher build" : displayName }
@@ -49,13 +56,19 @@ enum KosmicKrispLibrary {
     }
 
     /// The Mesa version the driver carries beside its git hash, as in "27.0.0-devel (git-738cc953de)".
-    static func driverVersion(of driver: URL) -> String? {
+    static func driverVersion(of driver: URL) -> String? { driverStamp(of: driver).flatMap(version(in:)) }
+
+    /// The version with its git hash, the same in the x86_64 and arm64 files of one release.
+    static func driverStamp(of driver: URL) -> String? {
         guard let data = try? Data(contentsOf: driver, options: .alwaysMapped) else { return nil }
         let marker = Data(" (git-".utf8)
         var from = data.startIndex
         while let hit = data.range(of: marker, in: from..<data.endIndex) {
             let start = data[..<hit.lowerBound].lastIndex { $0 == 0 || $0 == 0x20 }.map { $0 + 1 } ?? data.startIndex
-            if let found = version(in: String(decoding: data[start..<hit.lowerBound], as: UTF8.self)) { return found }
+            let found = String(decoding: data[start..<hit.lowerBound], as: UTF8.self)
+            if version(in: found) != nil {
+                return found + String(decoding: data[hit.lowerBound...].prefix { $0 != 0x29 && $0 != 0 }.prefix(64), as: UTF8.self)
+            }
             from = hit.upperBound
         }
         return nil
@@ -128,12 +141,12 @@ enum KosmicKrispLibrary {
             }
             driver = found
         }
-        // CrossOver's Wine runs as Intel code under Rosetta and can only load an x86_64 driver.
+        // Intel bottles load an x86_64 driver, and CrossOver Preview's ARM64 bottles an arm64 one.
         let archs = MoltenVKLibrary.architectures(of: driver)
-        guard archs.contains("x86_64") else {
+        guard archs.contains("x86_64") || archs.contains("arm64") else {
             throw PatchError.io(archs.isEmpty
                 ? "\(driverName) is not a macOS library."
-                : "This KosmicKrisp build is \(archs.joined(separator: " + ")) only. CrossOver needs an x86_64 (Intel) build.")
+                : "This KosmicKrisp build is \(archs.joined(separator: " + ")) only. CrossOver needs an x86_64 or arm64 build.")
         }
 
         // The driver and what it loads from beside itself, not whatever else shares its folder:
@@ -152,16 +165,34 @@ enum KosmicKrispLibrary {
         guard FileSafety.isSafeComponent(name) else {
             throw PatchError.io("Rename the file or folder to something simpler; “\(name)” cannot be used as a name.")
         }
-        let runsDXVK2 = try probe(staging, support: support, token: token, log: log)
-        let manifest = Manifest(name: name, architectures: archs, importedAt: Date(),
-                                sourceName: source.lastPathComponent, runsDXVK2: runsDXVK2)
+        let runsDXVK2 = try probe(staging, arch: archs.contains("x86_64") ? "x86_64" : "arm64", support: support, token: token, log: log)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         encoder.dateEncodingStrategy = .iso8601
+        let added = staging.appendingPathComponent(driverName).path
+
+        // Gcenx ships a file per processor type. The two halves of one release become one build.
+        if archs.count == 1, let stamp = driverStamp(of: driver) {
+            for other in list(directory: directory) where driverStamp(of: other.driver) == stamp && other.runsDXVK2 == runsDXVK2 {
+                let half = other.path.appendingPathComponent(archs[0], isDirectory: true)
+                let known = other.folder(for: archs[0])?.appendingPathComponent(driverName).path
+                if other.architectures.count > 1, let known, fm.contentsEqual(atPath: known, andPath: added) { return other }
+                guard known == nil else { continue }
+                if fm.fileExists(atPath: half.path) { try fm.removeItem(at: half) }
+                try fm.moveItem(at: staging, to: half)
+                let joined = Manifest(name: other.name, architectures: (other.architectures + archs).sorted().reversed(),
+                                      importedAt: Date(), sourceName: source.lastPathComponent, runsDXVK2: runsDXVK2)
+                try encoder.encode(joined).write(to: other.path.appendingPathComponent(manifestName), options: .atomic)
+                log("Added the \(archs[0]) half of \(other.displayName) to the library.")
+                return KosmicKrispBuild(name: joined.name, path: other.path, architectures: joined.architectures,
+                                        importedAt: joined.importedAt, runsDXVK2: runsDXVK2)
+            }
+        }
+        let manifest = Manifest(name: name, architectures: archs, importedAt: Date(),
+                                sourceName: source.lastPathComponent, runsDXVK2: runsDXVK2)
         try encoder.encode(manifest).write(to: staging.appendingPathComponent(manifestName))
 
         // The same driver added again, under any name, replaces the earlier copy.
-        let added = staging.appendingPathComponent(driverName).path
         for other in list(directory: directory) where fm.contentsEqual(atPath: other.driver.path, andPath: added) {
             try fm.removeItem(at: other.path)
         }
@@ -177,15 +208,15 @@ enum KosmicKrispLibrary {
     /// Starts the build on this Mac's GPU through the app's loader, as Wine will, and reports
     /// whether it has fillModeNonSolid, which upstream DXVK 2.x and later refuse to start
     /// without and upstream KosmicKrisp does not offer yet. Nil when the app has no probe to run.
-    private static func probe(_ folder: URL, support: URL?, token: CancellationToken?, log: (String) -> Void) throws -> Bool? {
+    private static func probe(_ folder: URL, arch: String, support: URL?, token: CancellationToken?, log: (String) -> Void) throws -> Bool? {
         let fm = FileManager.default
         guard let support, fm.isExecutableFile(atPath: support.appendingPathComponent(probeName).path) else { return nil }
         let loader = folder.appendingPathComponent(loaderName)
         try? fm.removeItem(at: loader)
         try fm.copyItem(at: support.appendingPathComponent(loaderName), to: loader)
         try driverDescription(for: folder).write(to: folder.appendingPathComponent(icdName))
-        // As Intel code, the way CrossOver's Wine will load it.
-        let result = try Shell.run("/usr/bin/arch", ["-x86_64", support.appendingPathComponent(probeName).path, folder.path],
+        // As the kind of code CrossOver's Wine will load it from.
+        let result = try Shell.run("/usr/bin/arch", ["-" + arch, support.appendingPathComponent(probeName).path, folder.path],
                                    token: token, timeout: 60)
         guard result.status == 0 else {
             let reason = result.stderr.split(separator: "\n").last.map(String.init) ?? "it exited with status \(result.status)"

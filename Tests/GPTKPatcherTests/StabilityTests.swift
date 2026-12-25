@@ -2451,15 +2451,11 @@ extension StabilityTests {
     }
 
     /// A KosmicKrisp build as the library keeps it, and the loader and switch the app ships.
-    private func kosmicKrisp(arch: String? = nil) throws -> (KosmicKrispBuild, URL) {
+    private func kosmicKrisp() throws -> (KosmicKrispBuild, URL) {
         let source = root.appendingPathComponent("kk-source")
         try fm.createDirectory(at: source.appendingPathComponent("lib"), withIntermediateDirectories: true)
         let driver = source.appendingPathComponent(KosmicKrispLibrary.driverName)
-        if let arch {
-            try Shell.check("/usr/bin/lipo", ["/usr/bin/true", "-thin", arch, "-output", driver.path])
-        } else {
-            try fm.copyItem(at: URL(fileURLWithPath: "/usr/bin/true"), to: driver)
-        }
+        try fm.copyItem(at: URL(fileURLWithPath: "/usr/bin/true"), to: driver)
         try Data("compiler".utf8).write(to: source.appendingPathComponent("lib/libSPIRV-Tools.dylib"))
         try Data("their loader".utf8).write(to: source.appendingPathComponent(KosmicKrispLibrary.loaderName))
         let support = root.appendingPathComponent("kk-support")
@@ -2569,26 +2565,88 @@ extension StabilityTests {
         XCTAssertNil(engine.unpackError, "pasting text says nothing")
     }
 
+    /// A stand-in driver for one processor type, stamped as Mesa stamps its builds.
+    private func half(_ arch: String, git: String = "738cc953de") throws -> URL {
+        let folder = root.appendingPathComponent("kosmickrisp-\(arch)-\(git)")
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        let code = folder.appendingPathComponent("driver.c")
+        try "const char *stamp = \"Mesa 27.0.0-devel (git-\(git))\";".write(to: code, atomically: true, encoding: .utf8)
+        try Shell.check("/usr/bin/xcrun", ["clang", "-dynamiclib", "-arch", arch, code.path, "-o",
+                                           folder.appendingPathComponent(KosmicKrispLibrary.driverName).path])
+        return folder
+    }
+
+    func testTheTwoHalvesOfAKosmicKrispReleaseBecomeOneBuild() throws {
+        for (n, order) in [["x86_64", "arm64"], ["arm64", "x86_64"]].enumerated() {
+            let library = root.appendingPathComponent("halves-\(n)")
+            func add(_ folder: URL) throws -> KosmicKrispBuild { try KosmicKrispLibrary.importBuild(folder, directory: library, support: nil) { _ in } }
+            XCTAssertEqual(try add(half(order[0])).architectures, [order[0]])
+            let joined = try add(half(order[1]))
+            XCTAssertEqual(joined.architectures, ["x86_64", "arm64"])
+            XCTAssertEqual(KosmicKrispLibrary.list(directory: library).count, 1)
+            for arch in order {
+                let folder = try XCTUnwrap(joined.folder(for: arch))
+                XCTAssertEqual(MoltenVKLibrary.architectures(of: folder.appendingPathComponent(KosmicKrispLibrary.driverName)), [arch])
+                XCTAssertEqual(try add(half(arch)), KosmicKrispLibrary.list(directory: library)[0], "added again, it is already there")
+            }
+            XCTAssertEqual(KosmicKrispLibrary.list(directory: library).count, 1)
+            XCTAssertEqual(try add(half("arm64", git: "4f071f891d")).architectures, ["arm64"], "another release stays apart")
+            XCTAssertEqual(KosmicKrispLibrary.list(directory: library).count, 2)
+        }
+    }
+
     @MainActor
-    func testKosmicKrispIsRefusedOnPreviewBeforePatching() throws {
+    func testKosmicKrispReachesBothKindsOfPreviewBottle() throws {
         let (app, _) = try fixture()
-        let preview = root.appendingPathComponent("CrossOver Preview.app")
-        try fm.copyItem(at: app.url, to: preview)
-        try Shell.check("/usr/bin/plutil", ["-replace", "CFBundleName", "-string", "CrossOver Preview",
-                                            preview.appendingPathComponent("Contents/Info.plist").path])
-        // Preview keeps MoltenVK in lib/x86_64 and lib/aarch64, and nothing in lib64.
-        try? fm.removeItem(at: preview.appendingPathComponent("Contents/SharedSupport/CrossOver/lib64/libMoltenVK.dylib"))
-        let (kk, support) = try kosmicKrisp()
+        let cx = app.sharedSupport
+        try fm.removeItem(at: cx.appendingPathComponent("lib64/libMoltenVK.dylib"))
+        try fm.createDirectory(at: cx.appendingPathComponent("lib/wine/aarch64-unix"), withIntermediateDirectories: true)
+        try fm.createDirectory(at: cx.appendingPathComponent("lib/aarch64"), withIntermediateDirectories: true)
+        try fm.copyItem(at: cx.appendingPathComponent("lib/x86_64/libMoltenVK.dylib"), to: cx.appendingPathComponent("lib/aarch64/libMoltenVK.dylib"))
+        try Shell.check("/usr/bin/codesign", ["-f", "-s", "-", app.url.path])
+        let (_, support) = try kosmicKrisp()
+        let library = root.appendingPathComponent("preview-library")
+        let armOnly = try KosmicKrispLibrary.importBuild(half("arm64"), directory: library, support: nil) { _ in }
+        let intelOnly = try KosmicKrispLibrary.importBuild(half("x86_64", git: "4f071f891d"), directory: library, support: nil) { _ in }
+
         let engine = PatchEngine(bottles: [])
-        engine.crossOver = try CrossOverBundle(url: preview)
-        engine.selectedKosmicKrisp = kk
-        XCTAssertEqual(engine.vulkanIssue, "KosmicKrisp doesn't work with CrossOver Preview. Choose MoltenVK or leave Vulkan unchanged.")
-        XCTAssertFalse(engine.isReady)
-        var job = request(try CrossOverBundle(url: preview), nil)
-        job.kosmicKrisp = kk
-        job.kosmicKrispSupport = support
-        XCTAssertThrowsError(try PatchJob(request: job, log: { _ in }).run()) {
-            XCTAssertEqual($0.localizedDescription, engine.vulkanIssue)
+        engine.crossOver = try CrossOverBundle(url: app.url)
+        engine.selectedKosmicKrisp = armOnly
+        XCTAssertEqual(engine.vulkanIssue, "This KosmicKrisp build is for ARM64 bottles only. Add its x86_64 build too.")
+        engine.selectedKosmicKrisp = intelOnly
+        XCTAssertNil(engine.vulkanIssue)
+        XCTAssertTrue(try XCTUnwrap(engine.vulkanNote).contains("ARM64 bottles stay on MoltenVK"))
+        engine.selectedDXVK = DXVKBuild(name: "dxvk-3.2", version: "3.2", runsOnMoltenVK: false, path: root, importedAt: Date())
+        XCTAssertTrue(try XCTUnwrap(engine.vulkanNote).contains("ARM64 bottles can't use this DXVK"))
+
+        func patch(_ build: KosmicKrispBuild, _ app: CrossOverBundle) throws -> CrossOverBundle {
+            var job = request(app, nil, mode: .inPlace)
+            job.kosmicKrisp = build
+            job.kosmicKrispSupport = support
+            job.kosmicKrispEverywhere = true
+            let result = try PatchJob(request: job, log: { _ in }).run()
+            try assertSigned(result)
+            return try CrossOverBundle(url: result)
+        }
+        XCTAssertThrowsError(try patch(armOnly, app))
+        let both = try KosmicKrispLibrary.importBuild(half("x86_64"), directory: library, support: nil) { _ in }
+        let patched = try patch(both, app)
+        XCTAssertTrue(patched.hasKosmicKrisp)
+        XCTAssertEqual(patched.kosmicKrispSlots.map(\.arch), ["x86_64", "arm64"])
+        for slot in patched.kosmicKrispSlots {
+            XCTAssertTrue(fm.fileExists(atPath: slot.switchFile.path))
+            XCTAssertEqual(MoltenVKLibrary.architectures(of: slot.folder.appendingPathComponent(KosmicKrispLibrary.driverName)), [slot.arch])
+            XCTAssertFalse(fm.fileExists(atPath: slot.folder.appendingPathComponent("x86_64").path), "the other half stays out")
+        }
+        // An Intel-only build takes the ARM64 one out again, so those bottles go back to MoltenVK.
+        let intel = try patch(intelOnly, patched)
+        XCTAssertTrue(fm.fileExists(atPath: intel.kosmicKrispSlots[0].switchFile.path))
+        XCTAssertFalse(fm.fileExists(atPath: intel.kosmicKrispSlots[1].switchFile.path))
+        let again = try patch(both, intel)
+        let back = try PatchJob(request: request(again, nil, mode: .inPlace, moltenVK: try moltenVKBuild()), log: { _ in }).run()
+        for slot in try CrossOverBundle(url: back).kosmicKrispSlots {
+            XCTAssertFalse(fm.fileExists(atPath: slot.switchFile.path))
+            XCTAssertFalse(fm.fileExists(atPath: slot.folder.path))
         }
     }
 
@@ -2639,8 +2697,8 @@ extension StabilityTests {
         try assertSigned(result)
         let patched = try CrossOverBundle(url: result)
         XCTAssertTrue(patched.hasKosmicKrisp)
-        XCTAssertEqual(try Data(contentsOf: patched.kosmicKrispSwitch), Data("switch".utf8))
-        let folder = patched.kosmicKrispFolder
+        XCTAssertEqual(try Data(contentsOf: patched.kosmicKrispSlots[0].switchFile), Data("switch".utf8))
+        let folder = patched.kosmicKrispSlots[0].folder
         XCTAssertEqual(try Data(contentsOf: folder.appendingPathComponent(KosmicKrispLibrary.loaderName)), Data("our loader".utf8))
         XCTAssertTrue(fm.fileExists(atPath: folder.appendingPathComponent("lib/libSPIRV-Tools.dylib").path), "the driver's own libraries come along")
         XCTAssertFalse(fm.fileExists(atPath: folder.appendingPathComponent(KosmicKrispLibrary.manifestName).path))
@@ -2656,8 +2714,8 @@ extension StabilityTests {
                                 log: { _ in }).run()
         try assertSigned(back)
         let restored = try CrossOverBundle(url: back)
-        XCTAssertFalse(fm.fileExists(atPath: restored.kosmicKrispSwitch.path))
-        XCTAssertFalse(fm.fileExists(atPath: restored.kosmicKrispFolder.path))
+        XCTAssertFalse(fm.fileExists(atPath: restored.kosmicKrispSlots[0].switchFile.path))
+        XCTAssertFalse(fm.fileExists(atPath: restored.kosmicKrispSlots[0].folder.path))
         XCTAssertNil(CXConfig.value(of: "KOSMICKRISP", in: restored.globalConfig))
         XCTAssertNil(PatchReceipt.read(back.appendingPathComponent(PatchedAppRegistry.receiptPath))?.kosmicKrispBuild)
     }
@@ -2671,8 +2729,8 @@ extension StabilityTests {
         job.kosmicKrispEverywhere = true
         let token = CancellationToken()
         XCTAssertThrowsError(try PatchJob(request: job, log: { _ in }, onStep: { if $0 == .signing { token.cancel() } }, token: token).run())
-        XCTAssertFalse(fm.fileExists(atPath: app.kosmicKrispSwitch.path))
-        XCTAssertFalse(fm.fileExists(atPath: app.kosmicKrispFolder.path))
+        XCTAssertFalse(fm.fileExists(atPath: app.kosmicKrispSlots[0].switchFile.path))
+        XCTAssertFalse(fm.fileExists(atPath: app.kosmicKrispSlots[0].folder.path))
         XCTAssertNil(CXConfig.value(of: "KOSMICKRISP", in: app.globalConfig))
         try assertSigned(app.url)
     }
@@ -2772,9 +2830,11 @@ extension StabilityTests {
         XCTAssertEqual(builds.first?.menuTitle, "KosmicKrisp 27.0.0-devel")
     }
 
-    func testAnArm64OnlyKosmicKrispBuildIsRefused() throws {
-        XCTAssertThrowsError(try kosmicKrisp(arch: "arm64e")) { error in
-            XCTAssertTrue(error.localizedDescription.contains("x86_64"), error.localizedDescription)
+    func testAFileThatIsNoDriverIsRefused() throws {
+        let fake = root.appendingPathComponent(KosmicKrispLibrary.driverName)
+        try Data("not a library".utf8).write(to: fake)
+        XCTAssertThrowsError(try KosmicKrispLibrary.importBuild(fake, directory: root.appendingPathComponent("kk"), support: nil) { _ in }) {
+            XCTAssertTrue($0.localizedDescription.contains("not a macOS library"), $0.localizedDescription)
         }
     }
 
@@ -2913,5 +2973,16 @@ extension StabilityTests {
         XCTAssertEqual(try run(["KOSMICKRISP": "0"]), "MoltenVK - 9 -")
         XCTAssertEqual(try run(["KOSMICKRISP": "1", "VK_DRIVER_FILES": "/chosen.json", "DRIRC_CONFIGDIR": "/mine"]),
                        "KosmicKrisp /chosen.json 12 /mine", "a driver and settings chosen by hand still win")
+
+        // CrossOver Preview keeps them in a folder per processor type instead.
+        #if arch(arm64)
+        let base = "lib/aarch64"
+        #else
+        let base = "lib/x86_64"
+        #endif
+        try fm.moveItem(at: cx.appendingPathComponent("lib64"), to: cx.appendingPathComponent(base))
+        XCTAssertEqual(try run([:]), "MoltenVK - 9 -")
+        let preview = try run(["KOSMICKRISP": "1"])
+        XCTAssertTrue(preview.hasPrefix("KosmicKrisp /") && preview.hasSuffix("/CX/\(base)/kosmickrisp"), preview)
     }
 }

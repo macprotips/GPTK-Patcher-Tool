@@ -24,7 +24,8 @@ __attribute__((constructor)) static void choose(void) {
     Dl_info self;
     char root[PATH_MAX], path[PATH_MAX];
     if (!dladdr((void *)choose, &self)) return;
-    // lib/wine/<arch>-unix/ is three levels below the folder that holds lib64.
+    // lib/wine/<arch>-unix/ is three levels below the folder that holds lib64, or in
+    // CrossOver Preview lib/x86_64 and lib/aarch64.
     strlcpy(root, self.dli_fname, sizeof root);
     for (int i = 0; i < 4; i++) {
         char *slash = strrchr(root, '/');
@@ -32,17 +33,25 @@ __attribute__((constructor)) static void choose(void) {
         *slash = '\0';
     }
 
+#if defined(__arm64__)
+    const char *base = "lib/aarch64";
+#else
+    const char *base = "lib/x86_64";
+#endif
+    snprintf(path, sizeof path, "%s/lib64/libMoltenVK.dylib", root);
+    if (access(path, R_OK) == 0) base = "lib64";
+
     void *lib = NULL;
     const char *wanted = getenv("KOSMICKRISP");
     if (wanted && strcmp(wanted, "1") == 0) {
         if (__builtin_available(macOS 26, *)) {
-            snprintf(path, sizeof path, "%s/lib64/kosmickrisp/kosmickrisp_icd.json", root);
+            snprintf(path, sizeof path, "%s/%s/kosmickrisp/kosmickrisp_icd.json", root, base);
             if (access(path, R_OK) == 0) {
                 setenv("VK_DRIVER_FILES", path, 0);   // a driver chosen by hand still wins
                 // Game fixes in the build's .conf files, for builds that read them.
-                snprintf(path, sizeof path, "%s/lib64/kosmickrisp", root);
+                snprintf(path, sizeof path, "%s/%s/kosmickrisp", root, base);
                 setenv("DRIRC_CONFIGDIR", path, 0);
-                snprintf(path, sizeof path, "%s/lib64/kosmickrisp/libvulkan.1.dylib", root);
+                snprintf(path, sizeof path, "%s/%s/kosmickrisp/libvulkan.1.dylib", root, base);
                 lib = open_driver(path);
             } else {
                 fprintf(stderr, "KosmicKrisp switch: KosmicKrisp is not installed, using MoltenVK\n");
@@ -52,7 +61,7 @@ __attribute__((constructor)) static void choose(void) {
         }
     }
     if (!lib) {
-        snprintf(path, sizeof path, "%s/lib64/libMoltenVK.dylib", root);
+        snprintf(path, sizeof path, "%s/%s/libMoltenVK.dylib", root, base);
         lib = open_driver(path);
     }
     if (!lib) return;
