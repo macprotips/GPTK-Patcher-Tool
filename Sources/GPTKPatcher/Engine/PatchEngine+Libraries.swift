@@ -32,6 +32,16 @@ extension PatchEngine {
         }
     }
 
+    /// Removes a stored build, or says on its row why it couldn't.
+    private func remove(_ name: String, status: ReferenceWritableKeyPath<PatchEngine, DropStatus>,
+                        using remove: () throws -> Void, then update: () -> Void) {
+        guard !isBusy else { return }
+        do {
+            try remove()
+            update()
+        } catch { self[keyPath: status] = .failed("Couldn't remove \(name). \(error.localizedDescription)") }
+    }
+
     // MARK: Toolkits
 
     private var toolkitSelectionStatus: DropStatus { selectedToolkit.map { .ok($0.version) } ?? .empty }
@@ -62,14 +72,9 @@ extension PatchEngine {
     }
 
     func removeToolkit(_ toolkit: Toolkit) {
-        guard !isBusy else { return }
-        do {
-            try ToolkitLibrary.remove(toolkit)
+        remove(toolkit.displayName, status: \.toolkitStatus, using: { try ToolkitLibrary.remove(toolkit) }) {
+            clearToolkit()
             refreshToolkits()
-            toolkitStatus = toolkitSelectionStatus
-        } catch {
-            logLines = [error.localizedDescription]
-            phase = .failed(Failure(title: "Couldn't remove the toolkit", message: error.localizedDescription))
         }
     }
 
@@ -108,11 +113,10 @@ extension PatchEngine {
     }
 
     func removeDXMT(_ build: DXMTBuild) {
-        guard !isBusy else { return }
-        try? DXMTLibrary.remove(build)
-        if selectedDXMT?.version == build.version { selectedDXMT = nil }
-        refreshDXMT()
-        dxmtStatus = dxmtSelectionStatus
+        remove(build.displayName, status: \.dxmtStatus, using: { try DXMTLibrary.remove(build) }) {
+            clearDXMT()
+            refreshDXMT()
+        }
     }
 
     func dismissDXMTError() { dxmtStatus = dxmtSelectionStatus }
@@ -147,11 +151,10 @@ extension PatchEngine {
     }
 
     func removeDXVK(_ build: DXVKBuild) {
-        guard !isBusy else { return }
-        try? DXVKLibrary.remove(build)
-        if selectedDXVK?.name == build.name { selectedDXVK = nil }
-        refreshDXVK()
-        dxvkStatus = dxvkSelectionStatus
+        remove(build.displayName, status: \.dxvkStatus, using: { try DXVKLibrary.remove(build) }) {
+            clearDXVK()
+            refreshDXVK()
+        }
     }
 
     func dismissDXVKError() { dxvkStatus = dxvkSelectionStatus }
@@ -208,19 +211,17 @@ extension PatchEngine {
     }
 
     func removeMoltenVK(_ build: MoltenVKBuild) {
-        guard !isBusy else { return }
-        try? MoltenVKLibrary.remove(build)
-        if selectedMoltenVK?.name == build.name { selectedMoltenVK = nil }
-        refreshMoltenVK()
-        vulkanStatus = vulkanSelectionStatus
+        remove(build.displayName, status: \.vulkanStatus, using: { try MoltenVKLibrary.remove(build) }) {
+            clearVulkan()
+            refreshMoltenVK()
+        }
     }
 
     func removeKosmicKrisp(_ build: KosmicKrispBuild) {
-        guard !isBusy else { return }
-        try? KosmicKrispLibrary.remove(build)
-        if selectedKosmicKrisp?.name == build.name { selectedKosmicKrisp = nil }
-        refreshKosmicKrisp()
-        vulkanStatus = vulkanSelectionStatus
+        remove(build.displayName, status: \.vulkanStatus, using: { try KosmicKrispLibrary.remove(build) }) {
+            clearVulkan()
+            refreshKosmicKrisp()
+        }
     }
 
     func dismissVulkanError() { vulkanStatus = vulkanSelectionStatus }

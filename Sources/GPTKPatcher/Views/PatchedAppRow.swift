@@ -5,6 +5,7 @@ struct PatchedAppRow: View {
     let onForget: () -> Void
     @State private var showSettings = false
     @State private var repairing = false
+    @State private var repairTitle = ""
     @State private var repairResult = ""
     @State private var showRepairResult = false
 
@@ -20,10 +21,7 @@ struct PatchedAppRow: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                 if app.patchReplaced {
-                    Text("A CrossOver update removed the patch. Patch it again.")
-                        .font(.caption)
-                        .foregroundStyle(.orange)
-                        .fixedSize(horizontal: false, vertical: true)
+                    CaptionWarning("A CrossOver update removed the patch. Patch it again.")
                 } else {
                     Text("\(app.carries) · \(app.folderDescription)")
                         .font(.caption)
@@ -52,7 +50,7 @@ struct PatchedAppRow: View {
             Divider()
             Button("Remove from List") { onForget() }
         }
-        .alert("Launch repair", isPresented: $showRepairResult) {
+        .alert(repairTitle, isPresented: $showRepairResult) {
             Button("OK", role: .cancel) {}
         } message: { Text(repairResult) }
     }
@@ -67,8 +65,12 @@ struct PatchedAppRow: View {
             }.value
             repairing = false
             switch result {
-            case .success: repairResult = "The patched app's local signature has been repaired and verified. Open it from this location."
-            case .failure(let error): repairResult = error.localizedDescription
+            case .success:
+                repairTitle = "Launch repaired"
+                repairResult = "The app was signed again on this Mac, so macOS will open it."
+            case .failure(let error):
+                repairTitle = "Couldn't repair launch"
+                repairResult = error.localizedDescription
             }
             showRepairResult = true
         }

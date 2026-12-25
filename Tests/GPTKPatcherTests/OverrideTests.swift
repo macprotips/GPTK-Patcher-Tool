@@ -80,6 +80,26 @@ extension StabilityTests {
         XCTAssertFalse(fm.fileExists(atPath: job.destination.path))
     }
 
+    @MainActor func testAKeptPathIsStillKeptWhenAPatchFails() async throws {
+        let (app, kit) = try fixture()
+        let conf = try write("[EnvironmentVariables]\n\"D3DMETAL_FRAMEWORK_PATH\" = \"/custom/D3DMetal\"\n", "Bottles/Game/cxbottle.conf")
+        let engine = PatchEngine(bottles: [BottleEnv.Bottle(name: "Game", conf: conf)])
+        engine.destination = .crossOver
+        engine.mode = .copy
+        engine.useTemporaryOutputFolder(root.appendingPathComponent("out"))
+        engine.setCrossOver(app.url)
+        engine.selectedToolkit = kit
+        engine.keptOverrides = Set(engine.frameworkOverrides)
+        XCTAssertTrue(engine.isReady)
+        // A changed file makes the patch fail.
+        try Data("changed".utf8).write(to: app.url.appendingPathComponent("Contents/Info.plist.extra"))
+        engine.patch()
+        while engine.isRunning { try await Task.sleep(for: .milliseconds(20)) }
+        guard case .failed = engine.phase else { return XCTFail("\(engine.phase)") }
+        XCTAssertFalse(engine.keptOverrides.isEmpty)
+        XCTAssertFalse(engine.overrideBlocksPatch)
+    }
+
     func testOverrideIntroducedDuringPatchingPreventsFalseSuccessAndRollsBack() throws {
         let (app, kit) = try fixture()
         let conf = try write("[EnvironmentVariables]\n", "late-override/cxbottle.conf")

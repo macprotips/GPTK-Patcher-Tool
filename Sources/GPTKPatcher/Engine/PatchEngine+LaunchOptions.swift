@@ -9,6 +9,13 @@ extension PatchEngine {
         metal4Modes = steamLaunchOptions.mapValues(Metal4Option.current(in:))
     }
 
+    /// Forgets how the last change went, so it isn't shown beside another game.
+    func clearLaunchOptionsResult() {
+        guard !launchOptionsBusy else { return }
+        launchOptionsMessage = nil
+        launchOptionsError = nil
+    }
+
     /// Sets a game's frame rate cap and Metal 4 switch in one edit.
     func setD3DMetalOptions(fps: Int, metal4: Metal4Mode, for game: Steam.Game) {
         editLaunchOptions([(game.id, { Metal4Option.apply(metal4, to: FrameCap.apply(fps, to: $0)) })],

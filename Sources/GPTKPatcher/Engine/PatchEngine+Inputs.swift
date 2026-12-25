@@ -48,7 +48,8 @@ extension PatchEngine {
             guard !isImporting else { return false }
             importToolkit(from: url); return true
         default:
-            switch Self.kind(of: url) {
+            let file = Self.identify(url)
+            switch file.kind {
             case .dxmt?:
                 guard importingDXMT == nil else { return false }
                 importDXMT(from: url)
@@ -66,7 +67,7 @@ extension PatchEngine {
                 }
                 importKosmicKrisp(from: url)
             case nil:
-                if let reason = Self.refusal(of: url) { unpackError = reason; return true }
+                if let reason = file.refusal { unpackError = reason; return true }
                 guard url.pathExtension.lowercased() == "zip", unpacking == nil else { return false }
                 unpack(url)
             }
@@ -122,37 +123,40 @@ extension PatchEngine {
 
     enum Component { case dxmt, dxvk, moltenVK, kosmicKrisp }
 
-    /// What a file holds. Archives are told apart by their contents, since most are .tar.gz.
-    nonisolated static func kind(of url: URL) -> Component? {
-        if KosmicKrispLibrary.looksLikeBuild(url) { return .kosmicKrisp }
-        if url.pathExtension.lowercased() == "dylib" { return .moltenVK }
+    nonisolated static func kind(of url: URL) -> Component? { identify(url).kind }
+    nonisolated static func refusal(of url: URL) -> String? { identify(url).refusal }
+
+    /// What a file holds, or why it can't be used when there is something better to do with it.
+    /// Archives are told apart by their contents, since most are .tar.gz.
+    nonisolated static func identify(_ url: URL) -> (kind: Component?, refusal: String?) {
+        if KosmicKrispLibrary.looksLikeBuild(url) { return (.kosmicKrisp, nil) }
+        if url.pathExtension.lowercased() == "dylib" { return (.moltenVK, nil) }
+        guard isArchive(url) else { return (nil, nil) }
+        let name = url.lastPathComponent
+        guard let listing = listing(of: url) else { return (nil, "\(name) is damaged or didn't finish downloading. Download it again.") }
+        func holds(_ path: String) -> Bool { listing.range(of: path, options: [.caseInsensitive, .literal]).location != NSNotFound }
         // CrossOver and toolkits hold a d3d11.dll or a MoltenVK too, but are neither.
-        guard isArchive(url), let entries = entries(of: url), !entries.contains("d3dmetal.framework/") else { return nil }
-        if entries.contains(KosmicKrispLibrary.driverName) { return .kosmicKrisp }
-        if entries.contains("libmoltenvk.dylib") { return .moltenVK }
-        if entries.contains("winemetal.dll") { return .dxmt }
-        if entries.contains("d3d11.dll") { return .dxvk }
-        return nil
+        if holds("d3dmetal.framework/") || holds("contents/sharedsupport/crossover/") {
+            return (nil, holds("contents/sharedsupport/crossover/")
+                ? "\(name) is a CrossOver download. Unzip it, move CrossOver to Applications and open it once, then choose it here."
+                : "\(name) isn't Apple's disk image. Choose the Game Porting Toolkit .dmg instead.")
+        }
+        if holds(KosmicKrispLibrary.driverName) { return (.kosmicKrisp, nil) }
+        if holds("libmoltenvk.dylib") { return (.moltenVK, nil) }
+        if holds("winemetal.dll") { return (.dxmt, nil) }
+        return (holds("d3d11.dll") ? .dxvk : nil, nil)
     }
 
     nonisolated private static func isArchive(_ url: URL) -> Bool {
         [".tar.gz", ".tgz", ".tar", ".tar.xz", ".zip"].contains(where: url.lastPathComponent.lowercased().hasSuffix)
     }
 
-    /// The paths in an archive, in lower case. Nil when it can't be read.
-    nonisolated private static func entries(of archive: URL) -> String? {
-        guard let listing = try? Shell.run("/usr/bin/tar", ["-tf", archive.path], timeout: 30), listing.status == 0 else { return nil }
-        return listing.stdout.lowercased()
-    }
-
-    /// Why an archive can't be used, when there is something better to do with it.
-    nonisolated static func refusal(of url: URL) -> String? {
-        guard isArchive(url) else { return nil }
-        let name = url.lastPathComponent
-        guard let entries = entries(of: url) else { return "\(name) is damaged or didn't finish downloading. Download it again." }
-        if entries.contains("contents/sharedsupport/crossover/") {
-            return "\(name) is a CrossOver download. Unzip it, move CrossOver to Applications and open it once, then choose it here."
-        }
-        return entries.contains("d3dmetal.framework/") ? "\(name) isn't Apple's disk image. Choose the Game Porting Toolkit .dmg instead." : nil
+    /// The paths in an archive. Nil when it can't be read.
+    nonisolated private static func listing(of archive: URL) -> NSString? {
+        // unzip reads the index at the end of a .zip, which tar goes through the whole file for.
+        let zip = archive.pathExtension.lowercased() == "zip"
+        guard let result = try? Shell.run(zip ? "/usr/bin/unzip" : "/usr/bin/tar", [zip ? "-Z1" : "-tf", archive.path], timeout: 30),
+              result.status == 0 else { return nil }
+        return result.stdout as NSString
     }
 }

@@ -64,12 +64,7 @@ struct D3DMetalOptionsPopover: View {
             }
             .labelsHidden()
 
-            Text(note)
-                .font(.caption)
-                .foregroundStyle(engine.launchOptionsError == nil && (capUsable || metal4Usable)
-                                 ? AnyShapeStyle(.secondary) : AnyShapeStyle(.orange))
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 16)
+            OptionsNote(text: note, isWarning: engine.launchOptionsError != nil || (!capUsable && !metal4Usable))
 
             HStack(spacing: 8) {
                 Spacer()
@@ -84,8 +79,12 @@ struct D3DMetalOptionsPopover: View {
         }
         .padding(20)
         .frame(width: 380)
-        .onAppear(perform: engine.refreshSteam)
+        .onAppear {
+            engine.clearLaunchOptionsResult()
+            engine.refreshSteam()
+        }
         .onChange(of: gameID) {
+            engine.clearLaunchOptionsResult()
             fps = currentFPS
             metal4 = currentMetal4
         }
@@ -95,6 +94,7 @@ struct D3DMetalOptionsPopover: View {
     private var note: String {
         if let error = engine.launchOptionsError { return error }
         if let message = engine.launchOptionsMessage { return message }
+        if engine.steamGames.isEmpty { return OptionsNote.noGames }
         if !capUsable, !metal4Usable {
             return "NotProton's D3DMetal is too old for these. Patch with Game Porting Toolkit 4.0 or later."
         }
@@ -107,6 +107,24 @@ struct D3DMetalOptionsPopover: View {
 
     private func apply() {
         if let game { engine.setD3DMetalOptions(fps: capUsable ? fps : currentFPS, metal4: metal4Usable ? metal4 : currentMetal4, for: game) }
+    }
+}
+
+/// What an options popover says under its controls.
+private struct OptionsNote: View {
+    static let noGames = "No games found in Steam. Install one, then open this again."
+    let text: String
+    let isWarning: Bool
+
+    var body: some View {
+        Group {
+            if isWarning {
+                CaptionWarning(text)
+            } else {
+                Text(text).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(.top, 16)
     }
 }
 
@@ -169,17 +187,21 @@ struct KosmicKrispPopover: View {
             }
             .labelsHidden()
 
-            Text(engine.launchOptionsError ?? engine.launchOptionsMessage
-                 ?? "Goes in the game's Steam launch options. Its Vulkan and DXVK rendering then runs on KosmicKrisp.")
-                .font(.caption)
-                .foregroundStyle(engine.launchOptionsError == nil ? AnyShapeStyle(.secondary) : AnyShapeStyle(.orange))
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 16)
+            OptionsNote(text: engine.launchOptionsError ?? engine.launchOptionsMessage
+                            ?? (engine.steamGames.isEmpty ? OptionsNote.noGames
+                                : "Goes in the game's Steam launch options. Its Vulkan and DXVK rendering then runs on KosmicKrisp."),
+                        isWarning: engine.launchOptionsError != nil)
         }
         .padding(20)
         .frame(width: 360)
-        .onAppear(perform: engine.refreshSteam)
-        .onChange(of: gameID) { on = gameID.isEmpty || !current }
+        .onAppear {
+            engine.clearLaunchOptionsResult()
+            engine.refreshSteam()
+        }
+        .onChange(of: gameID) {
+            engine.clearLaunchOptionsResult()
+            on = gameID.isEmpty || !current
+        }
         .steamRestartConfirmation(isPresented: $confirmRestart, button: "Restart Steam and Apply", action: apply)
     }
 
@@ -214,7 +236,7 @@ struct KosmicKrispSetupNote: View {
                             if engine.launchOptionsBusy { ProgressView().controlSize(.small) }
                         }
                         if let error = engine.launchOptionsError {
-                            Text(error).font(.caption).foregroundStyle(.orange)
+                            CaptionWarning(error)
                         }
                     }
                 }
@@ -253,7 +275,7 @@ struct SetupNote: View {
                                 needed(for: game)
                             }
                             if let error = engine.launchOptionsError {
-                                Text(error).font(.caption).foregroundStyle(.orange)
+                                CaptionWarning(error)
                             } else if engine.launchOptionsBusy, let progress = engine.launchOptionsMessage {
                                 Text(progress).font(.caption).foregroundStyle(.secondary)
                             }
@@ -270,7 +292,7 @@ struct SetupNote: View {
                 if let option = build.launchOption {
                     HStack(spacing: 8) {
                         code(option)
-                        CopyButton(text: option)
+                        CopyButton(text: option).controlSize(.small)
                     }
                 }
             }
@@ -285,7 +307,7 @@ struct SetupNote: View {
             Text(game.name).font(.caption.weight(.semibold))
             HStack(alignment: .top, spacing: 8) {
                 code(options)
-                CopyButton(text: options)
+                CopyButton(text: options).controlSize(.small)
                 Button("Add for Me") {
                     if Steam.running.isEmpty { engine.setUpMoltenVK(for: build, only: game) } else { restarting = game }
                 }
@@ -323,22 +345,6 @@ struct SetupNote: View {
     private func card<Controls: View>(_ kind: Notice<EmptyView, Controls>.Kind, _ text: String,
                                       @ViewBuilder controls: @escaping () -> Controls) -> some View {
         Notice(kind: kind, text: text, action: { EmptyView() }, extra: controls)
-    }
-}
-
-/// Copies its text, and says so until the text changes.
-private struct CopyButton: View {
-    let text: String
-    @State private var copied = false
-
-    var body: some View {
-        Button(copied ? "Copied" : "Copy") {
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(text, forType: .string)
-            copied = true
-        }
-        .controlSize(.small)
-        .onChange(of: text) { copied = false }
     }
 }
 

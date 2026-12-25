@@ -11,18 +11,34 @@ enum RowMetrics {
 
 /// One row of a grouped box: content on the left, its control on the right.
 struct FormRow<Leading: View, Trailing: View>: View {
+    /// What clicking the content does, if anything, and how that is described.
+    var onTap: (() -> Void)?
+    var hint = ""
     @ViewBuilder let leading: () -> Leading
     @ViewBuilder let trailing: () -> Trailing
 
     var body: some View {
         HStack(spacing: 14) {
-            leading()
-            Spacer(minLength: 16)
+            if let onTap {
+                Button(action: onTap) { content }
+                    .buttonStyle(.plain)
+                    .help(hint)
+                    .accessibilityHint(hint)
+                    .modifier(PointingHandOnHover())
+            } else {
+                content
+            }
             trailing()
         }
-        .padding(.horizontal, RowMetrics.padding)
-        .padding(.vertical, 10)
-        .frame(minHeight: 52)
+        .padding(.trailing, RowMetrics.padding)
+    }
+
+    private var content: some View {
+        leading()
+            .padding(.leading, RowMetrics.padding)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+            .contentShape(Rectangle())
     }
 }
 
@@ -30,18 +46,21 @@ struct FormRow<Leading: View, Trailing: View>: View {
 struct RowText: View {
     let title: String
     var detail: String?
-    var detailColor: Color?
+    var isError = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title).font(.body.weight(.medium)).lineLimit(1).truncationMode(.middle)
             if let detail, !detail.isEmpty {
-                Text(detail)
-                    .font(.caption)
-                    .foregroundStyle(detailColor.map(AnyShapeStyle.init) ?? AnyShapeStyle(.secondary))
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .help(detail)
+                Group {
+                    if isError {
+                        CaptionWarning(detail, tint: .red)
+                    } else {
+                        Text(detail).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .lineLimit(isError ? 4 : 2)
+                .help(detail)
             }
         }
     }
@@ -95,15 +114,14 @@ struct CrossOverSection: View {
 
     @ViewBuilder private var appRow: some View {
         if let app = engine.crossOverURL {
-            FormRow {
+            FormRow(onTap: engine.forNotProton || engine.isBusy ? nil : choose, hint: "Choose a CrossOver to patch") {
                 HStack(spacing: RowMetrics.iconGap) {
                     Image(nsImage: NSWorkspace.shared.icon(forFile: app.path))
                         .resizable()
                         .interpolation(.high)
                         .frame(width: RowMetrics.iconSize, height: RowMetrics.iconSize)
                         .opacity(isError ? 0.6 : 1)
-                    RowText(title: app.deletingPathExtension().lastPathComponent, detail: caption(app),
-                            detailColor: isError ? .red : nil)
+                    RowText(title: app.deletingPathExtension().lastPathComponent, detail: caption(app), isError: isError)
                 }
             } trailing: {
                 if case .checking = engine.crossOverStatus {
@@ -129,7 +147,6 @@ struct CrossOverSection: View {
                     Button("Change…", action: choose)
                 }
             }
-            .modifier(ChoosesCrossOver(enabled: !engine.forNotProton && !engine.isBusy, choose: choose))
         } else if engine.forNotProton {
             FormRow {
                 HStack(spacing: RowMetrics.iconGap) {
@@ -142,7 +159,7 @@ struct CrossOverSection: View {
                 }
             }
         } else {
-            FormRow {
+            FormRow(onTap: engine.isBusy ? nil : choose, hint: "Choose a CrossOver to patch") {
                 HStack(spacing: RowMetrics.iconGap) {
                     rowIcon("app.dashed")
                     RowText(title: "No CrossOver chosen", detail: "Drop CrossOver.app anywhere in this window.")
@@ -150,7 +167,6 @@ struct CrossOverSection: View {
             } trailing: {
                 Button("Choose…", action: choose)
             }
-            .modifier(ChoosesCrossOver(enabled: !engine.isBusy, choose: choose))
         }
     }
 
@@ -177,24 +193,6 @@ struct CrossOverSection: View {
             return text
         case .empty:
             return ""
-        }
-    }
-
-    /// The whole row picks a CrossOver, as its button does.
-    private struct ChoosesCrossOver: ViewModifier {
-        let enabled: Bool
-        let choose: () -> Void
-
-        func body(content: Content) -> some View {
-            if enabled {
-                content
-                    .contentShape(Rectangle())
-                    .onTapGesture(perform: choose)
-                    .help("Choose a CrossOver to patch")
-                    .modifier(PointingHandOnHover())
-            } else {
-                content
-            }
         }
     }
 

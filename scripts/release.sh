@@ -14,10 +14,10 @@ APP="build/GPTK Patcher Tool.app"
 VERSION="$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$APP/Contents/Info.plist")"
 
 echo "Signing with ${IDENTITY}..."
-# KosmicKrisp can't be added in an app without these.
-for part in libvulkan.1.dylib libMoltenVK.dylib vulkan-probe; do
-    file="$APP/Contents/Resources/KosmicKrisp/$part"
-    lipo -archs "$file" 2>/dev/null | grep -q x86_64 || { echo "Missing or not x86_64: $file. Run scripts/build-vulkan-loader.sh first." >&2; exit 1; }
+# The included MoltenVK, and what KosmicKrisp can't be added without.
+for part in MoltenVK/standard/libMoltenVK.dylib KosmicKrisp/libvulkan.1.dylib KosmicKrisp/libMoltenVK.dylib KosmicKrisp/vulkan-probe; do
+    file="$APP/Contents/Resources/$part"
+    lipo -archs "$file" 2>/dev/null | grep -q x86_64 || { echo "Missing or not x86_64: $file. Run scripts/build-moltenvk.sh standard and scripts/build-vulkan-loader.sh first." >&2; exit 1; }
 done
 # Notarization needs nested code signed first, with its own hardened runtime and timestamp.
 find "$APP/Contents/Resources" -name '*.dylib' -print0 2>/dev/null |

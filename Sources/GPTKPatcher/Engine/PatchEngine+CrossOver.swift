@@ -80,7 +80,9 @@ extension PatchEngine {
     func selectDefaultCrossOver() {
         guard !forNotProton, crossOverURL == nil, !isBusy else { return }
         let home = FileManager.default.homeDirectoryForCurrentUser
-        let candidates = ["/Applications/CrossOver.app", home.appendingPathComponent("Applications/CrossOver.app").path]
+        let candidates = ["CrossOver.app", "CrossOver Preview.app"].flatMap {
+            ["/Applications/" + $0, home.appendingPathComponent("Applications/" + $0).path]
+        }
         if let path = candidates.first(where: { FileManager.default.fileExists(atPath: $0) }) {
             setCrossOver(URL(fileURLWithPath: path))
         }
@@ -117,7 +119,7 @@ extension PatchEngine {
     func resetFrameworkOverride(_ entry: D3DMetalOverrides.Entry) {
         guard !isBusy, let app = crossOver else { return }
         guard mode != .copy || entry.config != app.globalConfig else {
-            frameworkResetMessage = "Duplicate mode protects the original app. Select Patch Existing to edit its defaults."
+            frameworkResetMessage = "Duplicate leaves this CrossOver as it is. Choose Patch Existing to remove the path."
             return
         }
         resettingFramework = true
@@ -128,7 +130,7 @@ extension PatchEngine {
                 self.resettingFramework = false
                 switch result {
                 case .success(let backup):
-                    self.frameworkResetMessage = "Override removed. Restart the game for this change to take effect."
+                    self.frameworkResetMessage = "Path removed. Restart the game for this change to take effect."
                         + (backup.map { " Backup: \($0.path)" } ?? "")
                 case .failure(let error): self.frameworkResetMessage = error.localizedDescription
                 }

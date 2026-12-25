@@ -52,11 +52,14 @@ struct ComponentRow<Choices: View>: View {
                             Text(name).font(.body.weight(.medium))
                             if beta { BetaTag() }
                         }
-                        Text(error ?? warning ?? detail)
-                            .font(.caption)
-                            .foregroundStyle(error != nil ? AnyShapeStyle(.red) : warning != nil ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
-                            .lineLimit(3)
-                            .fixedSize(horizontal: false, vertical: true)
+                        Group {
+                            if let message = error ?? warning {
+                                CaptionWarning(message, tint: error == nil ? .orange : .red)
+                            } else {
+                                Text(detail).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                        .lineLimit(3)
                     }
                 }
                 .padding(.leading, RowMetrics.padding)
@@ -67,6 +70,7 @@ struct ComponentRow<Choices: View>: View {
             .buttonStyle(.plain)
             .help(error ?? warning ?? "Add a \(name) build")
             .accessibilityLabel("Add a \(name) build")
+            .accessibilityValue(error ?? warning ?? detail)
             .modifier(PointingHandOnHover(enabled: !engine.isBusy))
 
             if error != nil, let onDismissError {
@@ -79,9 +83,9 @@ struct ComponentRow<Choices: View>: View {
                     Menu {
                         choices()
                     } label: {
-                        Text(choice ?? "Unchanged")
+                        Text(choice?.shortened() ?? "Unchanged")
                     }
-                    .help("Choose what \(name) becomes, add a build, or remove one")
+                    .help(choice ?? "Choose a \(name) build, or add one")
                 } else {
                     Button(addTitle, action: onAdd)
                 }

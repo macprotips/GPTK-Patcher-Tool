@@ -44,14 +44,13 @@ struct CrossOverBundle: Sendable {
         self.hasARM64Wine = fm.isDirectory(shared.appendingPathComponent("lib/wine/aarch64-unix"))
     }
 
-    /// A finished GPTK patch by this app: its receipt, with the original kept beside it.
+    /// A finished patch by this app: its receipt and, when it changed GPTK, the original kept beside it.
     var hasPatchBackup: Bool {
-        guard let directory = try? gptkDirectory(),
-              FileManager.default.isDirectory(directory.appendingPathExtension("stock")),
-              let data = try? Data(contentsOf: receiptURL),
-              let receipt = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return false }
-        return (receipt["tool"] as? String)?.hasPrefix("GPTKPatcher ") == true
-            && receipt["gptkD3DMetalVersion"] is String
+        guard let data = try? Data(contentsOf: receiptURL),
+              let receipt = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              (receipt["tool"] as? String)?.hasPrefix("GPTKPatcher ") == true else { return false }
+        guard receipt["gptkD3DMetalVersion"] is String else { return true }
+        return (try? gptkDirectory()).map { FileManager.default.isDirectory($0.appendingPathExtension("stock")) } == true
     }
 
     func executableURL() throws -> URL {

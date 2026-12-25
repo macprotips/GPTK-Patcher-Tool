@@ -43,6 +43,47 @@ struct BoxChrome: ViewModifier {
     }
 }
 
+/// A warning or an error in small text. Only the mark is coloured, since orange text is hard to read.
+struct CaptionWarning: View {
+    let text: String
+    var tint = Color.orange
+
+    init(_ text: String, tint: Color = .orange) {
+        self.text = text
+        self.tint = tint
+    }
+
+    var body: some View {
+        Text("\(Text(Image(systemName: "exclamationmark.triangle.fill")).foregroundStyle(tint)) \(text)")
+            .font(.caption)
+            .foregroundStyle(.primary)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityLabel(text)
+    }
+}
+
+/// Copies its text, and says so until the text changes.
+struct CopyButton: View {
+    let text: String
+    @State private var copied = false
+
+    var body: some View {
+        Button(copied ? "Copied" : "Copy") {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(text, forType: .string)
+            copied = true
+        }
+        .onChange(of: text) { copied = false }
+    }
+}
+
+extension String {
+    /// Cuts the middle out of a long name, for a button or menu that can't do it itself.
+    func shortened(to limit: Int = 28) -> String {
+        count <= limit ? self : prefix(limit / 2) + "…" + suffix(limit - limit / 2 - 1)
+    }
+}
+
 /// Marks a component that has had less testing than the toolkit.
 struct BetaTag: View {
     var body: some View {

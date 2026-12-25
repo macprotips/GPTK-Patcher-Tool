@@ -30,7 +30,7 @@ extension PatchEngine {
     var downgradeNotice: String? {
         guard let kit = selectedToolkit, let current = try? crossOver?.gptkDirectory(),
               let change = D3DMetalSafety.Downgrade(kit.lib, replacing: current) else { return nil }
-        return "Downgrade from GPTK \(change.installed) to \(change.candidate). You’ll be asked to confirm."
+        return "Downgrade from GPTK \(change.installed) to \(change.candidate). You'll be asked to confirm."
     }
 
     /// CrossOver Preview ships DXMT newer than 0.80, which draws nothing in 32-bit games there.

@@ -72,7 +72,6 @@ extension PatchEngine {
             replaceExisting: false, graphics: GraphicsSettings(storeInCopy: true), bottles: [],
             bottlesToInspect: inspectionBottles, forNotProton: forNotProton,
             keptOverrides: keptOverrides, approvedDowngrade: approved?.change, approvedRunners: approved?.runners ?? [:])
-        keptOverrides.removeAll()
         Task.detached(priority: .userInitiated) {
             let outcome: Result<URL, Error> = Result {
                 try PatchJob(request: request, log: log, onStep: onStep, token: token).run()
@@ -82,6 +81,8 @@ extension PatchEngine {
                 self.isCancelling = false
                 switch outcome {
                 case .success(let url):
+                    // Kept for one patch, so a failed one can be tried again as it was.
+                    self.keptOverrides.removeAll()
                     self.finishPatch(request, at: url)
                 case .failure(is CancellationError):
                     self.phase = .cancelled

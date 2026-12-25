@@ -115,10 +115,9 @@ struct ContentView: View {
 
     private var header: some View {
         HStack(alignment: .center, spacing: 8) {
-            if let back = backAction {
-                BackButton(action: back)
-                    .disabled(engine.isBusy)
-            }
+            // Greyed out while a patch runs, so the title stays where it is.
+            BackButton { backAction?() }
+                .disabled(engine.isBusy || backAction == nil)
             Text("GPTK Patcher Tool")
                 .font(.title2.weight(.semibold))
             Spacer(minLength: 16)

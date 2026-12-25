@@ -259,6 +259,33 @@ XCTAssertLessThan(size.height, 840, "\(name) exceeds a typical laptop display he
         XCTAssertNil(engine.selectedKosmicKrisp)
     }
 
+    func testAddingADXMTReleaseAgainReplacesTheStoredOne() throws {
+        let library = root.appendingPathComponent("dxmt-library")
+        for text in ["first", "second"] {
+            let build = try DXMTLibrary.importArchive(release("dxmt-v0.80-\(text)", ["x86_64-windows/d3d11.dll": Data(text.utf8)]),
+                                                      directory: library) { _ in }
+            XCTAssertEqual(try String(contentsOf: build.path.appendingPathComponent("x86_64-windows/d3d11.dll"), encoding: .utf8), text)
+        }
+        XCTAssertEqual(DXMTLibrary.list(directory: library).count, 1)
+    }
+
+    @MainActor func testABuildThatCannotBeRemovedSaysSoOnItsRow() throws {
+        let engine = PatchEngine(bottles: [])
+        let kit = Toolkit(version: "9.9", lib: root, importedAt: Date(), minimumOS: nil, sourceName: nil)
+        engine.selectedToolkit = kit
+        engine.removeToolkit(kit)
+        guard case .failed(let text) = engine.toolkitStatus else { return XCTFail("nothing was said") }
+        XCTAssertTrue(text.hasPrefix("Couldn't remove"), text)
+        XCTAssertEqual(engine.phase, .idle)
+        engine.dismissToolkitError()
+        XCTAssertEqual(engine.toolkitStatus, .ok("9.9"))
+    }
+
+    func testLongNamesLoseTheirMiddle() {
+        XCTAssertEqual("DXMT 0.80".shortened(), "DXMT 0.80")
+        XCTAssertEqual("abcdefghij".shortened(to: 6), "abc…ij")
+    }
+
     @MainActor func testChoosingAnotherToolkitClearsAFailedImport() async throws {
         let (app, kit) = try fixture()
         let engine = PatchEngine(bottles: [])

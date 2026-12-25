@@ -25,7 +25,7 @@ printf 'APPL????' > "$APP/Contents/PkgInfo"
 # The included MoltenVK, from scripts/build-moltenvk.sh. MOLTENVK_BUNDLE picks another build.
 BUNDLE_SRC="${MOLTENVK_BUNDLE:-}"
 if [ -z "$BUNDLE_SRC" ]; then
-    BUNDLE_SRC="$(ls -td "$HOME/Library/Application Support/GPTKPatcher/MoltenVK-builds"/MoltenVK-standard-* 2>/dev/null | head -1)"
+    BUNDLE_SRC="$(ls -td "$HOME/Library/Application Support/GPTKPatcher/MoltenVK-builds"/MoltenVK-standard-* 2>/dev/null | head -1 || true)"
 fi
 if [ -n "$BUNDLE_SRC" ] && [ -f "$BUNDLE_SRC/libMoltenVK.dylib" ]; then
     mkdir -p "$APP/Contents/Resources/MoltenVK/standard"
@@ -42,7 +42,7 @@ fi
 # VULKAN_LOADER picks another build.
 LOADER_SRC="${VULKAN_LOADER:-}"
 if [ -z "$LOADER_SRC" ]; then
-    LOADER_SRC="$(ls -td "$HOME/Library/Application Support/GPTKPatcher/VulkanLoader-builds"/* 2>/dev/null | head -1)"
+    LOADER_SRC="$(ls -td "$HOME/Library/Application Support/GPTKPatcher/VulkanLoader-builds"/* 2>/dev/null | head -1 || true)"
 fi
 if [ -n "$LOADER_SRC" ] && [ -f "$LOADER_SRC/libvulkan.1.dylib" ]; then
     KK="$APP/Contents/Resources/KosmicKrisp"

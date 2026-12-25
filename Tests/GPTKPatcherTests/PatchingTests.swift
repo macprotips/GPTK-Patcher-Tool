@@ -241,6 +241,32 @@ extension StabilityTests {
         try assertSigned(result)
     }
 
+    func testFilesAForceQuitLeftHalfMadeAreClearedByTheNextPatch() throws {
+        let (app, _) = try fixture()
+        let first = try PatchJob(request: request(app, nil, mode: .inPlace, dxmt: try dxmtBuild("0.90")), log: { _ in }).run()
+        let lib = dxmtDir(first).deletingLastPathComponent()
+        let left = [lib.appendingPathComponent(".dxmt.new"), lib.appendingPathComponent(".dxvk.stock.new")]
+        for url in left { try fm.createDirectory(at: url, withIntermediateDirectories: false) }
+        let slot = try XCTUnwrap(mvkSlots(first).first)
+        let halfDriver = slot.deletingLastPathComponent().appendingPathComponent(".libMoltenVK.dylib.new")
+        try Data("half".utf8).write(to: halfDriver)
+        let result = try PatchJob(request: request(CrossOverBundle(url: first), nil, mode: .inPlace, dxmt: try dxmtBuild("0.91")), log: { _ in }).run()
+        for url in left + [halfDriver] { XCTAssertFalse(fm.fileExists(atPath: url.path), url.lastPathComponent) }
+        let dll = "x86_64-windows/d3d11.dll"
+        XCTAssertEqual(try String(contentsOf: dxmtDir(result).appendingPathComponent(dll), encoding: .utf8), "build-0.91")
+        XCTAssertEqual(try String(contentsOf: lib.appendingPathComponent("dxmt.stock/" + dll), encoding: .utf8), "stock-x86")
+        try assertSigned(result)
+    }
+
+    func testRepairWorksOnACopyPatchedWithoutAToolkit() throws {
+        let (app, _) = try fixture()
+        XCTAssertThrowsError(try AppSigning.repair(app, log: { _ in }))
+        let copy = try PatchJob(request: request(app, nil, dxmt: try dxmtBuild("0.90")), log: { _ in }).run()
+        try fm.removeItem(at: copy.appendingPathComponent("Contents/_CodeSignature"))
+        try AppSigning.repair(CrossOverBundle(url: copy), log: { _ in })
+        try assertSigned(copy)
+    }
+
     func testRepairFixesAnOlderPatchWithoutChangingItsToolkitOrSettings() throws {
         let (app, kit) = try fixture()
         let result = try PatchJob(request: request(app, kit), log: { _ in }).run()

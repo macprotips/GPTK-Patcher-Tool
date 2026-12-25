@@ -209,7 +209,7 @@ struct PatchJob {
             log("\(entry.label) retains \(key). Games may use a different D3DMetal version.")
         }
         if !blocking.isEmpty {
-            throw PatchError.io("A custom D3DMetal framework can bypass the toolkit being installed. Review the override before patching. Found in: "
+            throw PatchError.io("A bottle or game loads D3DMetal from its own path, not the toolkit you chose. Review it before patching. Found in: "
                 + blocking.map { entry in
                     "\(entry.label) (\(entry.config?.path ?? "launch environment"))"
                         + (entry.compatibilityWarning.map { " " + $0 } ?? "")
@@ -232,6 +232,7 @@ struct PatchJob {
                                    changes: Changes) throws -> Installed {
         var installed = Installed()
         if let current = try? app.gptkDirectory() { try clearUnfinishedPatch(at: current, in: app.url) }
+        try clearUnfinishedFiles(in: app)
         if let toolkit = request.toolkit {
             let result = try installToolkit(toolkit, in: app, changes: changes)
             installed.toolkit = result

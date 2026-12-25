@@ -44,6 +44,11 @@ struct GPTKPatcherApp: App {
         }
         .windowResizability(.contentSize)
         .windowStyle(.hiddenTitleBar)
-        .commands { CommandGroup(replacing: .newItem) {} }
+        .commands {
+            CommandGroup(replacing: .newItem) {}
+            CommandGroup(replacing: .help) {
+                Link("GPTK Patcher Tool Help", destination: URL(string: "https://github.com/macprotips/GPTK-Patcher-Tool#readme")!)
+            }
+        }
     }
 }

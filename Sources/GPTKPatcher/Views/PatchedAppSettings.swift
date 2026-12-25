@@ -22,7 +22,7 @@ struct PatchedAppSettings: View {
     /// Looking for running programs, which takes a moment.
     @State private var checking = false
     /// Bottles with settings of their own.
-    @State private var overrides: [String] = []
+    @State private var overrides: [(bottle: BottleEnv.Bottle, summary: String)] = []
     @State private var confirmQuit = false
     /// Applying to a running bottle quits it first, since programs keep the settings they started with.
     @State private var promptQuitToApply = false
@@ -37,6 +37,12 @@ struct PatchedAppSettings: View {
     private var isDirty: Bool {
         values.fpsEnabled != saved.fpsEnabled || values.hud != saved.hud || values.metal4 != saved.metal4
             || (values.fpsEnabled && values.fpsValue != saved.fpsValue)
+    }
+
+    /// Follows each key, where a number field waits for Return and leaves Apply greyed out until then.
+    private var fpsText: Binding<String> {
+        Binding(get: { values.fpsValue == 0 ? "" : String(values.fpsValue) },
+                set: { values.fpsValue = Int($0.filter(\.isNumber).prefix(4)) ?? 0 })
     }
 
     var body: some View {
@@ -61,9 +67,10 @@ struct PatchedAppSettings: View {
         .padding(24)
         .frame(width: 400)
         .onAppear {
+            let found = Result { try BottleEnv.editableBottles(app: CrossOverBundle(url: app.url)) }
+            bottles = (try? found.get()) ?? []
             load()
-            do { bottles = try BottleEnv.editableBottles(app: CrossOverBundle(url: app.url)) }
-            catch { self.error = error.localizedDescription }
+            if case .failure(let failure) = found { error = failure.localizedDescription }
         }
         .onChange(of: scope) { _, _ in load() }
         .confirmationDialog(quitTitle, isPresented: $confirmQuit, titleVisibility: .visible) {
@@ -117,11 +124,11 @@ struct PatchedAppSettings: View {
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             if scope == .allBottles, !overrides.isEmpty {
-                Text("These bottles have their own settings: " + overrides.prefix(3).joined(separator: "; ")
+                Text("These bottles have their own settings: " + overrides.prefix(3).map(\.summary).joined(separator: "; ")
                      + (overrides.count > 3 ? "; and \(overrides.count - 3) more" : "")
                      + ". Choose one above to change it.")
                     .font(.caption)
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -133,7 +140,7 @@ struct PatchedAppSettings: View {
                 settingLabel("Frame Rate Cap", "Limits the frame rate in D3DMetal and DXMT games. For DXMT, use a number that divides evenly into your display's refresh rate, like 30 or 60.")
                 Spacer()
                 if values.fpsEnabled {
-                    TextField("", value: $values.fpsValue, format: .number)
+                    TextField("", text: fpsText)
                         .textFieldStyle(.roundedBorder)
                         .multilineTextAlignment(.trailing)
                         .frame(width: 48)
@@ -186,10 +193,7 @@ struct PatchedAppSettings: View {
 
     private func errorMessage(_ error: String) -> some View {
         HStack(alignment: .top, spacing: 8) {
-            Label(error, systemImage: "exclamationmark.triangle.fill")
-                .font(.caption)
-                .foregroundStyle(.orange)
-                .fixedSize(horizontal: false, vertical: true)
+            CaptionWarning(error)
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
             Button {
@@ -216,7 +220,7 @@ struct PatchedAppSettings: View {
             if scope.bottle != nil {
                 Button("Reset This Bottle") { apply(reset: true) }
                     .help("Remove this bottle's own settings so it follows All Bottles")
-                    .disabled(busy)
+                    .disabled(busy || !overrides.contains { $0.bottle == scope.bottle })
             }
             Button("Apply") { apply() }
                 .keyboardShortcut(.defaultAction)
@@ -228,30 +232,16 @@ struct PatchedAppSettings: View {
     // MARK: Running bottle
 
     private func runningNotice(_ running: BottleEnv.RunningBottle) -> some View {
-        HStack(alignment: .center, spacing: 10) {
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.orange)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(runningTitle(running))
-                        .font(.callout.weight(.medium))
-                    Text(running.isStale
-                         ? "It was started by a CrossOver that was moved or renamed, and won't work until it's quit."
-                         : "Changes apply the next time it starts. Quit it to apply them now.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            Button(quitting ? "Quitting…" : "Quit Bottle") { confirmQuit = true }
-                .controlSize(.small)
-                .fixedSize()
-                .disabled(busy)
+        Notice(kind: .warning, text: runningTitle(running), action: {
+            Button(quitting ? "Quitting…" : "Quit Bottle") { confirmQuit = true }.disabled(busy)
+        }) {
+            Text(running.isStale
+                 ? "It was started by a CrossOver that was moved or renamed, and won't work until it's quit."
+                 : "Changes apply the next time it starts. Quit it to apply them now.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .background(Color.orange.opacity(0.10), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.orange.opacity(0.22), lineWidth: 1))
     }
 
     private func runningTitle(_ running: BottleEnv.RunningBottle) -> String {
@@ -279,7 +269,7 @@ struct PatchedAppSettings: View {
             if let cap { parts.append("cap \(cap) fps") }
             if let hud = CXConfig.value(of: "MTL_HUD_ENABLED", in: bottle.conf) { parts.append("HUD \(hud == "1" ? "on" : "off")") }
             if let m4 = CXConfig.value(of: Metal4Option.variable, in: bottle.conf) { parts.append("Metal 4 \(Metal4Mode.from(stored: m4).title.lowercased())") }
-            return parts.isEmpty ? nil : "\(bottle.name) (\(parts.joined(separator: ", ")))"
+            return parts.isEmpty ? nil : (bottle, "\(bottle.name) (\(parts.joined(separator: ", ")))")
         }
     }
 

@@ -40,7 +40,7 @@ enum DXMTLibrary {
         .sorted { $0.version.compare($1.version, options: .numeric) == .orderedDescending }
     }
 
-    /// Adds a release archive. A version already in the library is returned as it is.
+    /// Adds a release archive, replacing one of the same version.
     static func importArchive(_ archive: URL, directory: URL = Self.directory, token: CancellationToken? = nil,
                               log: (String) -> Void) throws -> DXMTBuild {
         try BuildLibrary.withImportFolders(in: directory) { unpacked, _ in
@@ -55,10 +55,6 @@ enum DXMTLibrary {
             guard let version = wrapper.flatMap({ BuildLibrary.version(in: $0.lastPathComponent) })
                     ?? BuildLibrary.version(in: archive.lastPathComponent) else {
                 throw PatchError.io("Could not tell which DXMT version that archive is. Keep the release's original name, such as dxmt-v0.81.tar.gz.")
-            }
-            if let known = list(directory: directory).first(where: { $0.version == version }) {
-                log("DXMT \(version) is already in the library.")
-                return known
             }
             try BuildLibrary.clean(payload, token: token)
             try JSONFile.write(Manifest(version: version, importedAt: Date(), sourceName: archive.lastPathComponent),

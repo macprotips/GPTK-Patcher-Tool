@@ -3,6 +3,35 @@ import Foundation
 /// Installing DXMT, DXVK, MoltenVK and KosmicKrisp. The first stock copy of anything replaced is
 /// kept as `.stock`, and `backup` puts back exactly what was there if a later step fails.
 extension PatchJob {
+    /// Where an item is made ready before it takes its place.
+    private func staged(_ item: URL) -> URL {
+        item.deletingLastPathComponent().appendingPathComponent(".\(item.lastPathComponent).new")
+    }
+
+    /// Makes an item elsewhere and swaps it in, so a force quit never leaves half of one.
+    private func replace(_ item: URL, _ make: (URL) throws -> Void) throws {
+        let new = staged(item)
+        if FileSafety.exists(new) { try fm.removeItem(at: new) }
+        defer { try? fm.removeItem(at: new) }
+        try make(new)
+        guard FileSafety.exists(item) else { return try fm.moveItem(at: new, to: item) }
+        // Not every disk format can swap.
+        if renamex_np(new.path, item.path, UInt32(RENAME_SWAP)) != 0 {
+            try fm.removeItem(at: item)
+            try fm.moveItem(at: new, to: item)
+        }
+    }
+
+    /// Clears what a force quit left half made.
+    func clearUnfinishedFiles(in app: CrossOverBundle) throws {
+        let layers = ["lib/dxmt", "lib/dxvk"].map { app.sharedSupport.appendingPathComponent($0) }
+        let items = layers + app.moltenVKSlots() + app.kosmicKrispSlots.map(\.switchFile)
+        for item in items.flatMap({ [$0, $0.appendingPathExtension("stock")] }) where FileSafety.exists(staged(item)) {
+            try FileSafety.requireContained(staged(item), in: app.url)
+            try fm.removeItem(at: staged(item))
+        }
+    }
+
     // MARK: DXMT and DXVK
 
     /// Installs a build in `lib/dxmt` or `lib/dxvk`, or leaves it when it is already there. Returns
@@ -33,34 +62,34 @@ extension PatchJob {
         try backup.capture(dir)
         try backup.capture(stock)
         if !FileSafety.exists(stock) {
-            try fm.copyItem(at: dir, to: stock)
+            try replace(stock) { try fm.copyItem(at: dir, to: $0) }
             log("Kept the stock \(kind) as \(stock.lastPathComponent)")
         }
-        try fm.removeItem(at: dir)
-        try fm.createDirectory(at: dir, withIntermediateDirectories: false)
         log("Copying \(name) files from the library…")
-        try Shell.check("/bin/cp", ["-Rp", build.path + "/.", dir.path], token: token)
-        for manifest in [DXMTLibrary.manifestName, DXVKLibrary.manifestName] {
-            try? fm.removeItem(at: dir.appendingPathComponent(manifest))
-        }
-        try Shell.check("/bin/chmod", ["-R", "u+w", dir.path], token: token)
-        try Quarantine.strip(under: dir, token: token)
+        try replace(dir) { new in
+            try Shell.check("/bin/cp", ["-Rp", build.path, new.path], token: token)
+            for manifest in [DXMTLibrary.manifestName, DXVKLibrary.manifestName] {
+                try? fm.removeItem(at: new.appendingPathComponent(manifest))
+            }
+            try Shell.check("/bin/chmod", ["-R", "u+w", new.path], token: token)
+            try Quarantine.strip(under: new, token: token)
 
-        // Releases are often Intel only, and CrossOver Preview needs its ARM64 files too.
-        for arch in visibleItems(in: stock) {
-            let (source, target) = (stock.appendingPathComponent(arch), dir.appendingPathComponent(arch))
-            if !FileSafety.exists(target) {
-                try fm.copyItem(at: source, to: target)
-                log("Kept the stock \(arch) \(kind) files; this build does not ship them.")
-            } else if fillingFrom1x {
-                for file in visibleItems(in: source) where !FileSafety.exists(target.appendingPathComponent(file)) {
-                    try fm.copyItem(at: source.appendingPathComponent(file), to: target.appendingPathComponent(file))
-                    log("Kept the stock \(arch)/\(file); this build does not ship it.")
+            // Releases are often Intel only, and CrossOver Preview needs its ARM64 files too.
+            for arch in visibleItems(in: stock) {
+                let (source, target) = (stock.appendingPathComponent(arch), new.appendingPathComponent(arch))
+                if !FileSafety.exists(target) {
+                    try fm.copyItem(at: source, to: target)
+                    log("Kept the stock \(arch) \(kind) files; this build does not ship them.")
+                } else if fillingFrom1x {
+                    for file in visibleItems(in: source) where !FileSafety.exists(target.appendingPathComponent(file)) {
+                        try fm.copyItem(at: source.appendingPathComponent(file), to: target.appendingPathComponent(file))
+                        log("Kept the stock \(arch)/\(file); this build does not ship it.")
+                    }
                 }
             }
-        }
-        guard isComplete(dir) else {
-            throw PatchError.io("\(name) did not install correctly: \(marker) is missing afterwards.")
+            guard isComplete(new) else {
+                throw PatchError.io("\(name) did not install correctly: \(marker) is missing afterwards.")
+            }
         }
         log("\(name) is in place.")
         return stock
@@ -123,15 +152,16 @@ extension PatchJob {
             try backup.capture(slot)
             try backup.capture(stock)
             if !FileSafety.exists(stock) {
-                try fm.copyItem(at: slot, to: stock)
+                try replace(stock) { try fm.copyItem(at: slot, to: $0) }
                 log("Kept the stock \(slot.lastPathComponent) in \(slot.deletingLastPathComponent().lastPathComponent)/ as \(stock.lastPathComponent)")
             }
-            try fm.removeItem(at: slot)
-            try fm.copyItem(at: build.dylib, to: slot)
+            try replace(slot) {
+                try fm.copyItem(at: build.dylib, to: $0)
+                try Shell.check("/bin/chmod", ["755", $0.path], token: token)
+            }
             guard Set(needed).isSubset(of: Set(MoltenVKLibrary.architectures(of: slot))) else {
                 throw PatchError.io("The installed MoltenVK is missing a required architecture.")
             }
-            try Shell.check("/bin/chmod", ["755", slot.path], token: token)
             relative.append(copy.relativePath(slot))
             log("Installed MoltenVK \u{201C}\(build.name)\u{201D} into \(slot.deletingLastPathComponent().lastPathComponent)/")
         }
@@ -139,7 +169,6 @@ extension PatchJob {
         guard !relative.isEmpty else {
             throw PatchError.io("This MoltenVK build does not match the required architectures. Use a build made for this CrossOver.")
         }
-        try Quarantine.strip(under: copy.url, token: token)
         return relative
     }
 
@@ -160,7 +189,8 @@ extension PatchJob {
         log("Copying \(build.displayName) from the library…")
         for slot in copy.kosmicKrispSlots {
             let (folder, switchFile) = (slot.folder, slot.switchFile)
-            for item in [folder, switchFile] {
+            // The switch goes first and comes back last, so games never load an unfinished driver.
+            for item in [switchFile, folder] {
                 try FileSafety.requireContained(item, in: copy.url)
                 try backup.capture(item)
                 if FileSafety.exists(item) { try fm.removeItem(at: item) }
@@ -179,10 +209,12 @@ extension PatchJob {
             try? fm.removeItem(at: loader)
             try fm.copyItem(at: support.appendingPathComponent(KosmicKrispLibrary.loaderName), to: loader)
             try KosmicKrispLibrary.driverDescription(for: folder).write(to: folder.appendingPathComponent(KosmicKrispLibrary.icdName))
-            try fm.copyItem(at: support.appendingPathComponent(MoltenVKLibrary.dylibName), to: switchFile)
             try Shell.check("/bin/chmod", ["-R", "u+w", folder.path], token: token)
             try Quarantine.strip(under: folder, token: token)
-            try Quarantine.strip(under: switchFile, token: token)
+            try replace(switchFile) {
+                try fm.copyItem(at: support.appendingPathComponent(MoltenVKLibrary.dylibName), to: $0)
+                try Quarantine.strip(under: $0, token: token)
+            }
         }
         log("\(build.displayName) is in place beside MoltenVK.")
     }

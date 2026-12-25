@@ -18,7 +18,7 @@ enum AppSettings {
         let bottleLock = conf.lastPathComponent == "cxbottle.conf" ? try BottleConfigLock(config: conf) : nil
         defer { withExtendedLifetime(bottleLock) {} }
         if let expectedFrameworkPath, CXConfig.value(of: D3DMetalOverrides.key, in: conf) != expectedFrameworkPath {
-            throw PatchError.io("The override changed. Refresh and review it again.")
+            throw PatchError.io("This path changed. Check again and review it.")
         }
         if bottleConfig == nil {
             try FileSafety.requireContained(conf, in: app.url)

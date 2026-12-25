@@ -36,6 +36,7 @@ struct Notice<Action: View, Extra: View>: View {
                     Image(systemName: symbol ?? kind.symbol)
                         .foregroundStyle(kind.tint)
                         .frame(width: 16)
+                        .accessibilityHidden(true)
                     Text(text)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)

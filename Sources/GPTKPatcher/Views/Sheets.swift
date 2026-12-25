@@ -64,14 +64,15 @@ struct LogSheet: View {
                 Text(lines.joined(separator: "\n"))
                     .font(.system(.caption, design: .monospaced))
                     .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(12)
+                    .frame(maxWidth: .infinity, minHeight: 240, alignment: .topLeading)
             }
+            // Opens on the newest line and follows it.
+            .defaultScrollAnchor(.bottom)
             .frame(height: 240)
+            .modifier(BoxChrome())
             HStack {
-                Button("Copy") {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(lines.joined(separator: "\n"), forType: .string)
-                }
+                CopyButton(text: lines.joined(separator: "\n"))
                 Spacer()
                 Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
             }

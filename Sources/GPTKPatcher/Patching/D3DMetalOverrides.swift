@@ -36,10 +36,10 @@ enum D3DMetalOverrides {
         let slices = Set(MoltenVKLibrary.architectures(of: file))
         guard !slices.isEmpty else { return unknown }
         if !slices.contains("arm64") {
-            return "This path points to an Intel-only framework. D3DMetal can fail when this bottle uses ARM64. Remove the override to use the bundled framework."
+            return "This path points to an Intel-only framework. D3DMetal can fail when this bottle uses ARM64. Remove it to use CrossOver's own."
         }
         if !slices.contains("x86_64") {
-            return "This path points to an ARM-only framework. D3DMetal can fail when this bottle uses Intel. Remove the override to use the bundled framework."
+            return "This path points to an ARM-only framework. D3DMetal can fail when this bottle uses Intel. Remove it to use CrossOver's own."
         }
         return nil
     }
@@ -117,7 +117,7 @@ enum D3DMetalOverrides {
               try config.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink != true else {
             throw PatchError.io("The configuration is a link or special file. Review its target before changing it.")
         }
-        let changed = PatchError.io("The override changed since it was displayed. Refresh and review it again.")
+        let changed = PatchError.io("This path changed since it was shown. Check again and review it.")
         if let id = entry.steamAppID {
             let options = VDF.launchOptions(for: id, in: try String(contentsOf: config, encoding: .utf8)) ?? ""
             guard steamValue(in: options) == entry.value else { throw changed }
