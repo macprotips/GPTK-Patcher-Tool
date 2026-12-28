@@ -11,10 +11,7 @@ struct PatchedAppRow: View {
 
     var body: some View {
         HStack(spacing: RowMetrics.iconGap) {
-            Image(nsImage: NSWorkspace.shared.icon(forFile: app.url.path))
-                .resizable()
-                .interpolation(.high)
-                .frame(width: RowMetrics.iconSize, height: RowMetrics.iconSize)
+            AppIcon(app: app.url)
             VStack(alignment: .leading, spacing: 2) {
                 Text(app.url.deletingPathExtension().lastPathComponent)
                     .font(.body.weight(.medium))
@@ -31,6 +28,7 @@ struct PatchedAppRow: View {
                 }
             }
             Spacer(minLength: 8)
+            if repairing { ProgressView().controlSize(.small).accessibilityLabel("Repairing launch") }
             Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([app.url]) }
             Button { showSettings.toggle() } label: {
                 Image(systemName: "gearshape")

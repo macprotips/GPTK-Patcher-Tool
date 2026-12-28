@@ -83,6 +83,7 @@ struct CrossOverSection: View {
                     FormRow {
                         RowText(title: "Mode", detail: engine.mode == .copy
                                 ? "Makes a patched copy. This CrossOver stays as it is."
+                                : movesToApplications ? "Patches this CrossOver directly and moves it to Applications."
                                 : "Patches this CrossOver directly.")
                     } trailing: {
                         Picker("Mode", selection: $engine.mode) {
@@ -108,6 +109,10 @@ struct CrossOverSection: View {
         }
     }
 
+    private var movesToApplications: Bool {
+        engine.crossOverURL.map { FileSafety.contains($0, in: PatchJob.downloadsFolder) } == true
+    }
+
     private var isError: Bool {
         if case .failed = engine.crossOverStatus { return true } else { return false }
     }
@@ -116,11 +121,7 @@ struct CrossOverSection: View {
         if let app = engine.crossOverURL {
             FormRow(onTap: engine.forNotProton || engine.isBusy ? nil : choose, hint: "Choose a CrossOver to patch") {
                 HStack(spacing: RowMetrics.iconGap) {
-                    Image(nsImage: NSWorkspace.shared.icon(forFile: app.path))
-                        .resizable()
-                        .interpolation(.high)
-                        .frame(width: RowMetrics.iconSize, height: RowMetrics.iconSize)
-                        .opacity(isError ? 0.6 : 1)
+                    AppIcon(app: app).opacity(isError ? 0.6 : 1)
                     RowText(title: app.deletingPathExtension().lastPathComponent, detail: caption(app), isError: isError)
                 }
             } trailing: {
@@ -187,7 +188,7 @@ struct CrossOverSection: View {
                 lines[0] = "Version " + first.dropFirst(name.count + 1)
             }
             if engine.crossOverIsPatched { lines.insert("Previously patched by this app", at: min(1, lines.count)) }
-            let folder = app.deletingLastPathComponent().path.replacingOccurrences(of: NSHomeDirectory(), with: "~")
+            let folder = app.deletingLastPathComponent().tildePath
             return (lines + [folder]).joined(separator: " · ")
         case .failed(let text):
             return text

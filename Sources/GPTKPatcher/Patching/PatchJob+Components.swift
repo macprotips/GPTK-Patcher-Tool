@@ -43,9 +43,8 @@ extension PatchJob {
         let marker = "x86_64-windows/d3d11.dll"
         func isComplete(_ folder: URL) -> Bool { fm.fileExists(atPath: folder.appendingPathComponent(marker).path) }
 
-        // A release can be imported again under the same name, so the file sizes have to match too.
-        if installed, FileSafety.exists(stock), isComplete(dir),
-           fileSize(dir.appendingPathComponent(marker)) == fileSize(build.appendingPathComponent(marker)) {
+        // A release can be imported again under the same name, so its files have to match too.
+        if installed, FileSafety.exists(stock), isComplete(dir), isComplete(build), holds(build, in: dir) {
             log("\(name) is already installed here; leaving it as it is.")
             return stock
         }
@@ -99,23 +98,27 @@ extension PatchJob {
         ((try? fm.contentsOfDirectory(atPath: folder.path)) ?? []).filter { !$0.hasPrefix(".") }.sorted()
     }
 
-    private func fileSize(_ url: URL) -> Int? {
-        (try? fm.attributesOfItem(atPath: url.path)[.size] as? Int) ?? nil
+    /// Whether every file of a library build is in the folder unchanged.
+    private func holds(_ build: URL, in folder: URL) -> Bool {
+        ((try? fm.subpathsOfDirectory(atPath: build.path)) ?? []).allSatisfy { path in
+            let file = build.appendingPathComponent(path)
+            return fm.isDirectory(file) || [DXMTLibrary.manifestName, DXVKLibrary.manifestName].contains(path)
+                || fm.contentsEqual(atPath: file.path, andPath: folder.appendingPathComponent(path).path)
+        }
     }
 
     // MARK: MoltenVK
 
-    /// The slots already holding this build, or nil. Names can repeat, so sizes are compared too.
+    /// The slots already holding this build, or nil. Names can repeat, so the files are compared too.
     private func installedMoltenVK(_ build: MoltenVKBuild, in copy: CrossOverBundle, receipt: PatchReceipt?) -> [String]? {
         guard let name = receipt?.moltenVKBuild, name == build.name,
-              let slots = receipt?.moltenVKSlots, !slots.isEmpty,
-              let size = fileSize(build.dylib) else { return nil }
+              let slots = receipt?.moltenVKSlots, !slots.isEmpty else { return nil }
         let live = Set(copy.moltenVKSlots().map { $0.path })
         for relative in slots {
             let slot = copy.url.appendingPathComponent(relative)
             guard FileSafety.contains(slot, in: copy.url), live.contains(slot.path),
                   FileSafety.exists(slot.appendingPathExtension("stock")),
-                  fileSize(slot) == size else { return nil }
+                  fm.contentsEqual(atPath: slot.path, andPath: build.dylib.path) else { return nil }
         }
         return slots
     }
@@ -130,7 +133,7 @@ extension PatchJob {
         }
         try token.checkpoint()
         guard MoltenVKLibrary.isValid(build.path) else {
-            throw PatchError.io("The library copy of the MoltenVK build \u{201C}\(build.name)\u{201D} is incomplete. Remove it from the MoltenVK menu and add it again.")
+            throw PatchError.io("The library copy of the MoltenVK build \u{201C}\(build.name)\u{201D} is incomplete. Remove it from the Vulkan menu and add it again.")
         }
         let slots = copy.moltenVKSlots()
         guard !slots.isEmpty else {
@@ -147,6 +150,11 @@ extension PatchJob {
             let needed = MoltenVKLibrary.architectures(of: FileSafety.exists(stock) ? stock : slot)
             guard !needed.isEmpty, Set(needed).isSubset(of: supplied) else {
                 log("Skipped \(slot.deletingLastPathComponent().lastPathComponent)/libMoltenVK.dylib. Required architectures: \(needed.joined(separator: ", ")). Available: \(supplied.sorted().joined(separator: ", ")).")
+                // An earlier build doesn't stay behind in this one's place.
+                if FileSafety.exists(stock) {
+                    try backup.capture(slot)
+                    try replace(slot) { try fm.copyItem(at: stock, to: $0) }
+                }
                 continue
             }
             try backup.capture(slot)
@@ -167,7 +175,7 @@ extension PatchJob {
         }
 
         guard !relative.isEmpty else {
-            throw PatchError.io("This MoltenVK build does not match the required architectures. Use a build made for this CrossOver.")
+            throw PatchError.io("This MoltenVK build doesn't work with this CrossOver. Choose another one.")
         }
         return relative
     }

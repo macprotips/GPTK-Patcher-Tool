@@ -115,7 +115,7 @@ struct CrossOverBundle: Sendable {
     /// Ends everything running from this CrossOver: each bottle the way CrossOver's own Quit does,
     /// then CrossOver itself, then any program still holding files inside it. Blocks.
     func quitEverything() {
-        for bottle in BottleEnv.runningBottles(startedFrom: url) { try? BottleEnv.quit(bottle) }
+        for bottle in BottleEnv.runningBottles(startedFrom: url) { BottleEnv.quit(bottle) }
         let apps = runningInstances()
         apps.forEach { $0.terminate() }
         let deadline = Date().addingTimeInterval(5)

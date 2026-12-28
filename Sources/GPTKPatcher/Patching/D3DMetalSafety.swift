@@ -96,7 +96,7 @@ enum D3DMetalSafety {
         let needs = Needs(current)
         let missing = needs.architectures.subtracting(supplied)
         if !missing.isEmpty {
-            return "This toolkit would remove \(missing.sorted().joined(separator: ", ")) D3DMetal support from CrossOver. Choose Unchanged or a toolkit supporting those architectures."
+            return "This toolkit has no D3DMetal for ARM64 bottles, which this CrossOver runs. Choose Unchanged or a toolkit that has it."
         }
         return missingIntelFile(lib, needs) ?? damagedLibrary(lib) ?? missingARMFile(lib, needs) ?? loaderIssue(lib, needs)
             ?? approval(Downgrade(installed: installed, candidate: candidate))
@@ -171,7 +171,7 @@ enum D3DMetalSafety {
         let loader = "external/libd3dshared.dylib"
         guard [needs.current, needs.stock, lib].contains(where: { FileSafety.exists($0.appendingPathComponent(loader)) }),
               !needs.architectures.isSubset(of: architectures(of: lib, loader)) else { return nil }
-        return "The toolkit's D3DMetal loader is missing or lacks architectures required by this CrossOver. Import a complete compatible toolkit."
+        return "This toolkit's D3DMetal loader doesn't work with this CrossOver. Choose Unchanged or another toolkit."
     }
 
     private static func architectures(of folder: URL, _ file: String) -> Set<String> {

@@ -77,6 +77,24 @@ struct CopyButton: View {
     }
 }
 
+extension URL {
+    /// The path, with the home folder as ~.
+    var tildePath: String { (path as NSString).abbreviatingWithTildeInPath }
+}
+
+/// An app's icon, as Finder shows it.
+struct AppIcon: View {
+    let app: URL
+    var size = RowMetrics.iconSize
+
+    var body: some View {
+        Image(nsImage: NSWorkspace.shared.icon(forFile: app.path))
+            .resizable()
+            .interpolation(.high)
+            .frame(width: size, height: size)
+    }
+}
+
 extension String {
     /// Cuts the middle out of a long name, for a button or menu that can't do it itself.
     func shortened(to limit: Int = 28) -> String {

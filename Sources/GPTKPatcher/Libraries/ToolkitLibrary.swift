@@ -102,6 +102,10 @@ enum ToolkitLibrary {
         }
 
         try fm.createDirectory(at: directory, withIntermediateDirectories: true)
+        // Left by an import that was force quit.
+        for name in try fm.contentsOfDirectory(atPath: directory.path) where name.hasPrefix(".importing-") || name.hasPrefix(".replaced-") {
+            try? fm.removeItem(at: directory.appendingPathComponent(name))
+        }
         let staging = directory.appendingPathComponent(".importing-\(UUID().uuidString)", isDirectory: true)
         try fm.createDirectory(at: staging, withIntermediateDirectories: false)
         defer { try? fm.removeItem(at: staging) }

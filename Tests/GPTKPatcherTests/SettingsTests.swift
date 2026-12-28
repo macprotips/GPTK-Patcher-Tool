@@ -185,4 +185,36 @@ extension StabilityTests {
         XCTAssertEqual(CXConfig.value(of: "MTL_HUD_ENABLED", in: bottle), "0")
         XCTAssertEqual(CXConfig.value(of: "UNRELATED", in: app.globalConfig), "keep")
     }
+
+    /// DXMT reads one string, so a bottle with its own cap has to repeat the app-wide options.
+    func testABottlesCapKeepsTheAppWideDXMTOptions() throws {
+        let app = try write("[EnvironmentVariables]\n\"DXMT_CONFIG\" = \"d3d11.metalSpatialUpscaleFactor=1.5;dxgi.forceSDR=False\"\n", "inherit/CrossOver.conf")
+        let bottle = try write("[EnvironmentVariables]\n\"DXMT_CONFIG\" = \"dxgi.forceSDR=True\"\n", "inherit/cxbottle.conf")
+        _ = try GraphicsSettings(fpsCap: 60, metalHUD: false).apply(to: bottle, inheriting: app)
+        XCTAssertEqual(CXConfig.value(of: "DXMT_CONFIG", in: bottle),
+                       "d3d11.metalSpatialUpscaleFactor=1.5;dxgi.forceSDR=True;d3d11.preferredMaxFrameRate=60")
+    }
+
+    /// Turning a build on for every game changes them all in one pass over Steam's settings.
+    func testManyGamesAreEditedAtOnce() throws {
+        var file = "\"UserLocalConfigStore\"\n{\n\t\"Software\"\n\t{\n\t\t\"Valve\"\n\t\t{\n\t\t\t\"Steam\"\n\t\t\t{\n\t\t\t\t\"apps\"\n\t\t\t\t{\n"
+        for app in 1...30 {
+            file += "\t\t\t\t\t\"\(app)\"\n\t\t\t\t\t{\n\t\t\t\t\t\t\"Playtime\"\t\t\"7\"\n"
+                + (app % 2 == 0 ? "\t\t\t\t\t\t\"LaunchOptions\"\t\t\"-old\"\n" : "") + "\t\t\t\t\t}\n"
+        }
+        file += "\t\t\t\t}\n\t\t\t}\n\t\t}\n\t}\n}\n"
+        let config = try write(file, "steam/localconfig.vdf")
+        // Games with options, without them, and not in the file yet. One is changed twice.
+        var edits: [Steam.Edit] = (11...50).map { app in (String(app), { "FPS=\(app) " + ($0.isEmpty ? "%command%" : $0) }) }
+        edits.append(("12", { $0 + " -x" }))
+        try Steam.validate(edits, config: config)
+        try Steam.editLaunchOptions(edits, config: config, steamIsRunning: false)
+        let edited = try String(contentsOf: config, encoding: .utf8)
+        var expected = Dictionary(uniqueKeysWithValues: (11...50).map { (String($0), "FPS=\($0) " + ($0 <= 30 && $0 % 2 == 0 ? "-old" : "%command%")) })
+        expected["12"] = "FPS=12 -old -x"
+        for app in 2...10 where app % 2 == 0 { expected[String(app)] = "-old" }
+        XCTAssertEqual(VDF.launchOptions(in: edited), expected)
+        XCTAssertEqual(VDF.values(of: "Playtime", in: edited).count, 30, "the rest of the file is kept")
+        XCTAssertEqual(try String(contentsOf: config.appendingPathExtension("gptkpatcher.bak"), encoding: .utf8), file)
+    }
 }

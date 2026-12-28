@@ -111,7 +111,7 @@ enum D3DMetalOverrides {
             throw PatchError.io("This setting is read-only. Review it in CrossOver.")
         }
         guard let config = entry.config else {
-            throw PatchError.io("Remove \(key) from the custom launch environment, then reopen GPTK Patcher.")
+            throw PatchError.io("Remove \(key) from the custom launch environment, then reopen GPTK Patcher Tool.")
         }
         guard try config.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]).isRegularFile == true,
               try config.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink != true else {

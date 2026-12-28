@@ -14,7 +14,7 @@ struct PatchedApp: Identifiable, Hashable, Sendable {
     var id: String { url.path }
     var globalConfig: URL { url.appendingPathComponent("Contents/SharedSupport/CrossOver/etc/CrossOver.conf") }
     var folderDescription: String {
-        url.deletingLastPathComponent().path.replacingOccurrences(of: NSHomeDirectory(), with: "~")
+        url.deletingLastPathComponent().tildePath
     }
 }
 

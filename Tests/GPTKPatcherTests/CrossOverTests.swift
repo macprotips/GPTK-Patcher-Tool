@@ -107,7 +107,7 @@ extension StabilityTests {
         XCTAssertNil(engine.crossOver)
         XCTAssertFalse(engine.isReady)
         XCTAssertEqual(engine.crossOverStatus, .failed("Open CrossOver once first."))
-        XCTAssertTrue(try XCTUnwrap(engine.crossOverInstructions).contains("drop it here again"))
+        XCTAssertTrue(try XCTUnwrap(engine.crossOverInstructions).contains("checks again when you come back"))
 
         // As macOS marks it once opened.
         try quarantine(app.url, value: "01e3;1234;Safari;")
@@ -235,5 +235,27 @@ extension StabilityTests {
         try fm.createDirectory(at: temp.appendingPathComponent("unrelated"), withIntermediateDirectories: true)
         XCTAssertEqual(WineTemp.removeBroken(in: temp), 1)
         XCTAssertEqual(try fm.contentsOfDirectory(atPath: temp.path).sorted(), ["unrelated", "winetemp-1-2-3-0", "winetemp-7-8-9-0"])
+    }
+
+    /// Quit All ends what this finds, so a Mac program with the app's files open must not count.
+    func testOnlyWineProgramsCountAsUsingAnApp() throws {
+        // Finder gives apps no locale, which makes ps and lsof garble the accent.
+        setenv("LC_ALL", "C", 1)
+        defer { unsetenv("LC_ALL") }
+        let log = try write("log", "Jeux é/Fake.app/wine.log")
+        // Wine's loader, whatever the game is called. macOS won't run a copy of its own programs.
+        let wine = root.appendingPathComponent("wineloader")
+        let source = try write("#include <unistd.h>\nint main(void) { sleep(60); return 0; }\n", "wineloader.c")
+        try Shell.check("/usr/bin/xcrun", ["clang", "-o", wine.path, source.path])
+        let game = Process(), reader = Process()
+        game.executableURL = wine
+        game.standardInput = try FileHandle(forReadingFrom: log)
+        reader.executableURL = URL(fileURLWithPath: "/usr/bin/tail")
+        reader.arguments = ["-f", log.path]
+        reader.standardOutput = FileHandle.nullDevice
+        try game.run(); try reader.run()
+        defer { game.terminate(); reader.terminate() }
+        Thread.sleep(forTimeInterval: 0.5) // let them start
+        XCTAssertEqual(BottleEnv.processesUsingApp(log.deletingLastPathComponent())?.map(\.pid), [game.processIdentifier])
     }
 }

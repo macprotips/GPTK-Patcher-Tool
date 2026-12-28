@@ -24,16 +24,18 @@ extension PatchEngine {
             return "This disk image doesn't contain the Game Porting Toolkit's evaluation environment."
         case PatchError.command(let command, _) where command.contains("hdiutil"):
             return "The disk image couldn't be mounted. Make sure it isn't damaged or still downloading."
+        case PatchError.command(let command, _) where command.contains("tar"):
+            return "This archive couldn't be unpacked. It may be damaged, so download it again."
         case PatchError.command:
-            return "The toolkit couldn't be copied into the library. Check free space and try again."
+            return "This couldn't be copied into the library. Check free space and try again."
         default:
             return error.localizedDescription
         }
     }
 
-    static func failure(for error: Error, destination: URL, inPlace: Bool = true) -> Failure {
-        let title = "Couldn't patch CrossOver"
-        let folder = destination.deletingLastPathComponent().path.replacingOccurrences(of: NSHomeDirectory(), with: "~")
+    static func failure(for error: Error, destination: URL, inPlace: Bool = true, forNotProton: Bool = false) -> Failure {
+        let title = forNotProton ? "Couldn't patch NotProton" : "Couldn't patch CrossOver"
+        let folder = destination.deletingLastPathComponent().tildePath
         // In place, App Management is what refuses. A duplicate's folder just isn't writable.
         let denied = inPlace
             ? Failure(title: title, message: "macOS did not let this app change files in \(folder). Allow GPTK Patcher Tool in Privacy & Security > App Management, then try again.", needsPermission: true)

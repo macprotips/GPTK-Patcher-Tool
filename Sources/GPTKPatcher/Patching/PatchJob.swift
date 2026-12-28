@@ -10,8 +10,8 @@ struct PatchJob {
 
     let request: PatchRequest
     let log: (String) -> Void
-    var onStep: (PatchStep) -> Void = { _ in }
-    var token = CancellationToken()
+    let onStep: (PatchStep) -> Void
+    let token: CancellationToken
     let fm = FileManager.default
 
     init(request: PatchRequest, log: @escaping (String) -> Void, onStep: @escaping (PatchStep) -> Void = { _ in }, token: CancellationToken = CancellationToken()) {
@@ -73,7 +73,7 @@ struct PatchJob {
     private func perform(_ changes: Changes) throws -> URL {
         let source = try CrossOverBundle(url: request.crossOver.url)
         try source.requireFirstLaunchApproval()
-        log("GPTK Patcher \(Self.toolVersion) · \(ProcessInfo.processInfo.operatingSystemVersionString) · mode: \(request.mode.rawValue)")
+        log("GPTK Patcher Tool \(Self.toolVersion) · \(ProcessInfo.processInfo.operatingSystemVersionString) · mode: \(request.mode.rawValue)")
         log("\(source.displayVersion) (build \(source.build)) at \(source.url.path)")
         if request.mode == .copy { try Self.validateDestination(request.destination, source: source.url) }
         else { try source.requireNotRunning() }
@@ -201,7 +201,8 @@ struct PatchJob {
         var overrides = try D3DMetalOverrides.scan(app: app,
             bottles: request.bottlesToInspect, forNotProton: request.forNotProton)
         if !request.bottles.isEmpty, !request.forNotProton {
-            overrides += try D3DMetalOverrides.scan(app: app, bottles: request.bottles, environment: [:])
+            let chosen = try D3DMetalOverrides.scan(app: app, bottles: request.bottles, environment: [:])
+            overrides += chosen.filter { entry in !overrides.contains { $0.id == entry.id } }
         }
         let blocking = overrides.filter { $0.blocksPatch(keeping: request.keptOverrides) }
         for entry in overrides where !entry.blocksPatch(keeping: request.keptOverrides) {
@@ -270,6 +271,7 @@ struct PatchJob {
             receipt.dxvkStock = app.relativePath(stock)
             installed.names.append(build.displayName)
         }
+        if !app.hasKosmicKrisp { (receipt.kosmicKrispBuild, receipt.kosmicKrispRunsDXVK2) = (nil, nil) }
         if let build = request.kosmicKrisp {
             try installKosmicKrisp(build, in: app, backup: changes.backup)
             receipt.kosmicKrispBuild = build.name
@@ -316,7 +318,7 @@ struct PatchJob {
         for bottle in request.bottles where hasSettings {
             try token.checkpoint()
             try capture(bottle.conf)
-            log("Bottle “\(bottle.name)”: \(settings.describe(try settings.apply(to: bottle.conf))) in cxbottle.conf")
+            log("Bottle “\(bottle.name)”: \(settings.describe(try settings.apply(to: bottle.conf, inheriting: conf))) in cxbottle.conf")
         }
     }
 
@@ -393,10 +395,12 @@ struct PatchJob {
         }
     }
 
-    /// Moves an app patched where it was downloaded into Applications, as CrossOver itself offers
-    /// to. It keeps its name, since bottles store the app's path.
+    static var downloadsFolder: URL { FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads") }
+
+    /// Moves an app patched where it was downloaded into Applications, as CrossOver itself offers to.
+    /// One anywhere else stays, since bottles store the app's path.
     private func moveToApplications(_ app: URL) -> URL {
-        guard request.mode == .inPlace, request.moveToApplications, !isInApplicationsFolder(app) else { return app }
+        guard request.mode == .inPlace, request.moveToApplications, FileSafety.contains(app, in: request.downloadsFolder) else { return app }
         let folder = app.deletingLastPathComponent().path
         let target = request.applicationsFolder.appendingPathComponent(app.lastPathComponent)
         guard !fm.fileExists(atPath: target.path) else {
@@ -412,11 +416,5 @@ struct PatchJob {
             log("Left in \(folder): move failed (\(error.localizedDescription)).")
             return app
         }
-    }
-
-    private func isInApplicationsFolder(_ url: URL) -> Bool {
-        let parent = url.deletingLastPathComponent().standardizedFileURL.path
-        let home = fm.homeDirectoryForCurrentUser.path
-        return parent == "/Applications" || parent == home + "/Applications"
     }
 }

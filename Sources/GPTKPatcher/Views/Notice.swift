@@ -70,6 +70,31 @@ extension Notice where Extra == EmptyView {
     }
 }
 
+/// A file being unpacked or added, and why the last one couldn't be used.
+struct TransferNotices: View {
+    @Bindable var engine: PatchEngine
+
+    var body: some View {
+        if let zip = engine.unpacking {
+            Notice(.info, "Unpacking \(zip.lastPathComponent)…", symbol: "doc.zipper")
+        } else if let error = engine.unpackError {
+            Notice(.warning, error) {
+                Button("Dismiss") { engine.unpackError = nil }
+            }
+        }
+        if engine.isImporting {
+            Notice(.info, engine.isCancelling ? "Cancelling import…" : "Adding \(importingWhat) to the library…", symbol: "arrow.down.circle.fill") {
+                Button("Cancel Import", action: engine.cancel).disabled(engine.isCancelling)
+            }
+        }
+    }
+
+    private var importingWhat: String {
+        engine.importingDXMT != nil ? "DXMT" : engine.importingDXVK != nil ? "DXVK"
+            : engine.importingVulkan != nil ? "the Vulkan build" : "the toolkit"
+    }
+}
+
 /// The buttons along the bottom of a screen, under a line.
 struct Footer<Content: View>: View {
     /// The window's side margin, which the line extends across.

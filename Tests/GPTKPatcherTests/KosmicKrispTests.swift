@@ -142,8 +142,7 @@ extension StabilityTests {
         try addStockDXVK(to: app)
         let dll = dxvkDir(app.url).appendingPathComponent("x86_64-windows/d3d11.dll")
         let engine = PatchEngine(bottles: [])
-        engine.selectedMoltenVK = MoltenVKLibrary.list().first
-        try XCTSkipIf(engine.selectedMoltenVK == nil, "no MoltenVK build in the library")
+        engine.selectedMoltenVK = try moltenVKBuild()
         for (marker, needsDXVK) in [("cxaddon-1.10.3-1-25-g737aacd\0", true), ("", false)] {
             try Data((marker + "Failed to create Vulkan 1.1 instance").utf8).write(to: dll)
             engine.crossOver = try CrossOverBundle(url: app.url)
@@ -501,5 +500,21 @@ extension StabilityTests {
         XCTAssertEqual(try run([:]), "MoltenVK - 9 -")
         let preview = try run(["KOSMICKRISP": "1"])
         XCTAssertTrue(preview.hasPrefix("KosmicKrisp /") && preview.hasSuffix("/CX/\(base)/kosmickrisp"), preview)
+    }
+
+    /// A patch that was force quit can leave the record without the files.
+    func testAKosmicKrispRecordWithoutItsFilesIsCleared() throws {
+        let (app, kit) = try fixture()
+        let (build, support) = try kosmicKrisp()
+        var job = request(app, kit, mode: .inPlace)
+        job.kosmicKrisp = build
+        job.kosmicKrispSupport = support
+        let patched = try CrossOverBundle(url: try PatchJob(request: job, log: { _ in }).run())
+        let receipt = patched.url.appendingPathComponent(PatchedAppRegistry.receiptPath)
+        XCTAssertNotNil(try XCTUnwrap(PatchReceipt.read(receipt)).kosmicKrispBuild)
+        for slot in patched.kosmicKrispSlots { try fm.removeItem(at: slot.switchFile) }
+        try Shell.check("/usr/bin/codesign", ["--force", "--sign", "-", patched.url.path])
+        _ = try PatchJob(request: request(try CrossOverBundle(url: patched.url), kit, mode: .inPlace), log: { _ in }).run()
+        XCTAssertNil(try XCTUnwrap(PatchReceipt.read(receipt)).kosmicKrispBuild)
     }
 }

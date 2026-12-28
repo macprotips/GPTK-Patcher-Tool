@@ -23,9 +23,12 @@ struct ChoiceView: View {
             }
             .frame(maxWidth: 620)
 
-            if let error = engine.notProtonLocateError {
-                Notice(.warning, error).frame(maxWidth: 620)
+            // Files can be dropped here too.
+            VStack(spacing: 8) {
+                if let error = engine.notProtonLocateError { Notice(.warning, error) }
+                TransferNotices(engine: engine)
             }
+            .frame(maxWidth: 620)
         }
         .frame(maxWidth: .infinity)
         // Makes up for the title bar, so the question is centred in the window.

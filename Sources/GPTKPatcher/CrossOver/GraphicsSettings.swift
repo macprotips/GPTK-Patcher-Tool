@@ -84,8 +84,9 @@ struct GraphicsSettings: Sendable, Equatable {
     }
 
     /// Writes the settings to one config file and returns the keys that changed. Anything not set
-    /// here is left as it is.
-    func apply(to conf: URL) throws -> [String] {
+    /// here is left as it is. A bottle that sets a cap repeats the app-wide DXMT options, since DXMT
+    /// reads one string.
+    func apply(to conf: URL, inheriting defaults: URL? = nil) throws -> [String] {
         // Removes what the last MoltenVK build's games needed, unless it was edited by hand.
         let stale = moltenVK.isEmpty ? [:] : MoltenVKLibrary.allSettings.filter {
             moltenVK[$0.key] == nil && CXConfig.value(of: $0.key, in: conf) == $0.value
@@ -93,8 +94,10 @@ struct GraphicsSettings: Sendable, Equatable {
         var list = assignments.filter { $0.value != nil || stale[$0.key] != nil }
         // DXMT has its own cap, so both are set.
         if let fpsCap {
-            let others = DXMTConfig.otherOptions(in: CXConfig.value(of: "DXMT_CONFIG", in: conf))
-            list.append(("DXMT_CONFIG", DXMTConfig.string(keeping: others, frameRate: fpsCap)))
+            let own = DXMTConfig.otherOptions(in: CXConfig.value(of: "DXMT_CONFIG", in: conf))
+            let keys = Set(own.map(DXMTConfig.key(of:)))
+            let inherited = defaults.map { DXMTConfig.otherOptions(in: CXConfig.value(of: "DXMT_CONFIG", in: $0)) } ?? []
+            list.append(("DXMT_CONFIG", DXMTConfig.string(keeping: inherited.filter { !keys.contains(DXMTConfig.key(of: $0)) } + own, frameRate: fpsCap)))
         }
         return try CXConfig.apply(list, to: conf)
     }

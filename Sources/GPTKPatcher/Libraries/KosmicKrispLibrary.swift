@@ -186,6 +186,7 @@ enum KosmicKrispLibrary {
         try driverDescription(for: folder).write(to: folder.appendingPathComponent(icdName))
         let result = try Shell.run("/usr/bin/arch", ["-" + arch, support.appendingPathComponent(probeName).path, folder.path],
                                    token: token, timeout: 60)
+        try token?.checkpoint()
         guard result.status == 0 else {
             let reason = result.stderr.split(separator: "\n").last.map(String.init) ?? "it exited with status \(result.status)"
             throw PatchError.io("This KosmicKrisp build did not start on this Mac (\(reason)). Try another build.")

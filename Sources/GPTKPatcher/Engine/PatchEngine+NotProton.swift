@@ -35,7 +35,7 @@ extension PatchEngine {
 
     /// Selects the CrossOver NotProton was set up with: the first of several, or none.
     func selectNotProtonsCrossOver() {
-        guard forNotProton, !isBusy else { return }
+        guard forNotProton, !isRunning else { return }
         if let current = crossOverURL, isNotProtons(current) { return }
         if let first = notProtonCrossOvers.first { setCrossOver(first) } else { clearCrossOver() }
     }

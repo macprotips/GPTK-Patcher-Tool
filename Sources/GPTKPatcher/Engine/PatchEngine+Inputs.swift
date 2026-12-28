@@ -12,8 +12,14 @@ extension PatchEngine {
 
     /// Imports each file in turn, and says so when none can be used.
     @discardableResult
-    func receive(_ urls: [URL]) -> Int {
-        guard !isBusy, unpacking == nil else { return 0 }
+    func receive(_ urls: [URL], afterWaiting: Bool = false) -> Int {
+        guard !isBusy, !isQuittingCrossOver, unpacking == nil else { return 0 }
+        if !afterWaiting { unpackError = nil }
+        // A file dropped on a result screen starts a new patch.
+        switch phase {
+        case .done, .failed: reset()
+        default: break
+        }
         // One import runs at a time, so the rest wait for it.
         var accepted = 0
         var waiting: [URL] = []
@@ -23,7 +29,7 @@ extension PatchEngine {
         if !waiting.isEmpty {
             Task { @MainActor in
                 while isBusy || unpacking != nil { try? await Task.sleep(for: .milliseconds(200)) }
-                receive(waiting)
+                receive(waiting, afterWaiting: true)
             }
         }
         if accepted == 0, let name = urls.first?.lastPathComponent {
@@ -41,6 +47,7 @@ extension PatchEngine {
         switch url.pathExtension.lowercased() {
         case "app":
             if forNotProton { return false }
+            if destination == nil { destination = .crossOver }
             phase = .idle
             setCrossOver(url)
             return true

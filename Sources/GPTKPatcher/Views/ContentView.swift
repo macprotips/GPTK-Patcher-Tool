@@ -117,7 +117,7 @@ struct ContentView: View {
         HStack(alignment: .center, spacing: 8) {
             // Greyed out while a patch runs, so the title stays where it is.
             BackButton { backAction?() }
-                .disabled(engine.isBusy || backAction == nil)
+                .disabled(engine.isBusy || engine.isQuittingCrossOver || backAction == nil)
             Text("GPTK Patcher Tool")
                 .font(.title2.weight(.semibold))
             Spacer(minLength: 16)
@@ -146,11 +146,6 @@ struct ContentView: View {
         case .idle, .cancelled: return true
         default: return false
         }
-    }
-
-    private var importingWhat: String {
-        engine.importingDXMT != nil ? "DXMT" : engine.importingDXVK != nil ? "DXVK"
-            : engine.importingVulkan != nil ? "the Vulkan build" : "the toolkit"
     }
 
     private var hasNotices: Bool {
@@ -188,13 +183,7 @@ struct ContentView: View {
                     Button("Check Again", action: engine.refreshFrameworkOverrides)
                 }
             }
-            if let zip = engine.unpacking {
-                Notice(.info, "Unpacking \(zip.lastPathComponent)…", symbol: "doc.zipper")
-            } else if let error = engine.unpackError {
-                Notice(.warning, error) {
-                    Button("Dismiss") { engine.unpackError = nil }
-                }
-            }
+            TransferNotices(engine: engine)
             if engine.phase == .cancelled {
                 Notice(.info, "Patch cancelled. Nothing was changed.", symbol: "xmark.circle.fill") {
                     Button("Details…") { showLog = true }
@@ -209,11 +198,6 @@ struct ContentView: View {
             }
             if let instructions = engine.crossOverInstructions {
                 Notice(.warning, instructions)
-            }
-            if engine.isImporting {
-                Notice(.info, engine.isCancelling ? "Cancelling import…" : "Adding \(importingWhat) to the library…", symbol: "arrow.down.circle.fill") {
-                    Button("Cancel Import", action: engine.cancel).disabled(engine.isCancelling)
-                }
             }
         }
         if hasNotices { stack.padding(.top, 20) }
@@ -256,9 +240,13 @@ struct ContentView: View {
         engine.mode == .copy && engine.crossOver != nil && engine.hasSomethingToInstall
     }
 
+    /// How many patched copies show before the list scrolls.
+    private var patchedRows: Int { min(engine.patchedApps.count, hasNotices ? 1 : 3) }
+
     private var patchedList: some View {
         VStack(alignment: .leading, spacing: 8) {
-            SectionLabel("Already Patched Versions")
+            // The count says there are more than the rows on screen.
+            SectionLabel("Already Patched Versions" + (engine.patchedApps.count > patchedRows ? " (\(engine.patchedApps.count))" : ""))
             ScrollView {
                 VStack(spacing: 0) {
                     ForEach(Array(engine.patchedApps.enumerated()), id: \.element.id) { index, app in
@@ -270,14 +258,14 @@ struct ContentView: View {
                     }
                 }
             }
-            .frame(height: CGFloat(min(engine.patchedApps.count, hasNotices ? 1 : 3)) * 53)
+            .frame(height: CGFloat(patchedRows) * 53)
             .modifier(BoxChrome())
         }
     }
 
     private var destinationText: String {
         let url = showsPlannedOutput ? engine.outputURL : engine.outputFolder
-        return url.path.replacingOccurrences(of: NSHomeDirectory(), with: "~")
+        return url.tildePath
     }
 
     private var actionBar: some View {
@@ -354,8 +342,11 @@ struct ContentView: View {
 
     private func success(_ url: URL) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            ResultHeader(symbol: "checkmark.circle.fill", tint: .green,
-                         title: engine.forNotProton ? "NotProton patched successfully" : "CrossOver patched successfully",
+            // CrossOver is patched, but NotProton's games use its own copy.
+            let behind = engine.forNotProton && engine.notProtonIsBehind && !engine.notProtonUpdating
+            ResultHeader(symbol: behind ? "exclamationmark.triangle.fill" : "checkmark.circle.fill", tint: behind ? .orange : .green,
+                         title: behind ? "NotProton isn't updated yet"
+                             : engine.forNotProton ? "NotProton patched successfully" : "CrossOver patched successfully",
                          detail: successDetail(url))
                 .padding(.bottom, 30)
 
@@ -379,6 +370,7 @@ struct ContentView: View {
                 nextButton(url)
                 Button("Done", action: engine.reset)
                     .keyboardShortcut(.cancelAction)
+                    .disabled(engine.isBusy)
             }
         }
     }
@@ -387,17 +379,13 @@ struct ContentView: View {
     private func patchedAppBox(_ url: URL) -> some View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
-                Image(nsImage: NSWorkspace.shared.icon(forFile: url.path))
-                    .resizable()
-                    .interpolation(.high)
-                    .frame(width: 38, height: 38)
+                AppIcon(app: url, size: 38)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(url.deletingPathExtension().lastPathComponent)
                         .font(.body.weight(.medium))
                         .lineLimit(1)
                         .truncationMode(.middle)
-                    Text(url.deletingLastPathComponent().path
-                        .replacingOccurrences(of: NSHomeDirectory(), with: "~"))
+                    Text(url.deletingLastPathComponent().tildePath)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -489,14 +477,14 @@ struct ContentView: View {
                     Button("Open Privacy Settings", action: PatchEngine.openAppManagementSettings)
                 }
                 if !failure.canQuit {
-                    Button("Try Again", action: engine.reset)
+                    Button("Try Again", action: engine.retry)
                         .keyboardShortcut(.defaultAction)
                         .buttonStyle(.borderedProminent)
                 } else if engine.isQuittingCrossOver {
                     ProgressView().controlSize(.small)
                     Text("Quitting…").foregroundStyle(.secondary)
                 } else {
-                    Button("Try Again", action: engine.reset)
+                    Button("Try Again", action: engine.retry)
                     Button("Quit All and Patch") { confirmQuit = true }
                         .keyboardShortcut(.defaultAction)
                         .buttonStyle(.borderedProminent)

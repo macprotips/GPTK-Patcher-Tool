@@ -57,13 +57,13 @@ extension StabilityTests {
         XCTAssertNotNil(json["moltenVKBuild"])
     }
 
-    func testAnInPlacePatchCanKeepItsNameAndPath() throws {
+    func testAnAppPatchedInDownloadsMovesToApplicationsUnderItsOwnName() throws {
         let (app, kit) = try fixture()
-        let result = try PatchJob(request: request(app, kit, mode: .inPlace),
-                                  log: { _ in }).run()
+        var req = request(app, kit, mode: .inPlace)
+        req.downloadsFolder = root
+        let result = try PatchJob(request: req, log: { _ in }).run()
 
         XCTAssertEqual(result.lastPathComponent, "CrossOver.app", "the name it had is the name it keeps")
-        // Still moved to Applications.
         XCTAssertEqual(result.deletingLastPathComponent().standardizedFileURL,
                        root.appendingPathComponent("Applications").standardizedFileURL)
         let patched = try CrossOverBundle(url: result)
@@ -75,10 +75,12 @@ extension StabilityTests {
         try assertSigned(result)
     }
 
-    /// NotProton finds a CrossOver by its path.
-    func testAPatchForNotProtonLeavesTheAppWhereItIs() throws {
+    /// Bottles and NotProton find a CrossOver by its path.
+    func testAnAppPatchedOutsideDownloadsOrForNotProtonStaysWhereItIs() throws {
         let (app, kit) = try fixture()
         var req = request(app, kit, mode: .inPlace)
+        XCTAssertEqual(try PatchJob(request: req, log: { _ in }).run().standardizedFileURL, app.url.standardizedFileURL)
+        req.downloadsFolder = root
         req.moveToApplications = false
         let result = try PatchJob(request: req, log: { _ in }).run()
         XCTAssertEqual(result.standardizedFileURL, app.url.standardizedFileURL)
@@ -119,7 +121,7 @@ extension StabilityTests {
         XCTAssertTrue(lines.contains { $0.contains("DXMT 0.80 is already installed") }, lines.joined(separator: "\n"))
         XCTAssertTrue(lines.contains { $0.contains("is already installed") && $0.contains(mvk.name) }, lines.joined(separator: "\n"))
         XCTAssertFalse(fm.fileExists(atPath: dxmtDir(result).deletingLastPathComponent()
-            .appendingPathComponent(".dxmt.previous").path))
+            .appendingPathComponent(".dxmt.new").path))
         XCTAssertEqual(try Data(contentsOf: dxmtDir(result).appendingPathComponent("x86_64-windows/d3d11.dll")),
                        Data("build-0.80".utf8))
         for slot in mvkSlots(result) {
@@ -149,7 +151,7 @@ extension StabilityTests {
         let first = try PatchJob(request: request(app, kit), log: { _ in }).run()
         let result = try PatchJob(request: request(CrossOverBundle(url: first), kit, mode: .inPlace), log: { _ in }).run()
         try assertSigned(result)
-        XCTAssertFalse(fm.fileExists(atPath: first.path))
+        XCTAssertEqual(result.standardizedFileURL, first.standardizedFileURL)
         XCTAssertEqual(D3DMetalInfo.read(inLib: try CrossOverBundle(url: result).gptkDirectory().appendingPathExtension("stock")).version, "3.0")
         XCTAssertFalse(fm.fileExists(atPath: result.appendingPathComponent("Contents/SharedSupport/CrossOver/lib64/.apple_gptk.previous").path))
     }

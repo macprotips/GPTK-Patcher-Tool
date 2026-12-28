@@ -4,7 +4,7 @@
 #
 #   scripts/build-moltenvk.sh <profile> [--ref v1.4.2] [--out DIR]
 #
-#   standard      Doom (2016), Wolfenstein II: The New Colossus, Detroit: Become Human
+#   standard      Doom (2016), Wolfenstein II: The New Colossus
 #   doometernal   standard plus geometry shaders, wide lines and vertex-stage subgroups
 set -euo pipefail
 
@@ -93,12 +93,10 @@ echo "Fetching dependencies (this takes a few minutes)…"
 echo "Building…"
 (cd "$work" && make macos >/dev/null)
 
-target="$out/MoltenVK-$profile-$ref"
-mkdir -p "$target"
-cp "$work/Package/Latest/MoltenVK/dynamic/dylib/macOS/libMoltenVK.dylib" "$target/"
+built="$work/Package/Latest/MoltenVK/dynamic/dylib/macOS/libMoltenVK.dylib"
 
-# Checks the SDK recorded in the library for each architecture.
-built_sdks="$(otool -l "$target/libMoltenVK.dylib" \
+# Checks the SDK recorded in the library for each architecture, before it is kept.
+built_sdks="$(otool -l "$built" \
     | awk '/LC_BUILD_VERSION/ {found=1} found && $1 == "sdk" {print $2; found=0}' | sort -u)"
 [ -n "$built_sdks" ] || { echo "The built library records no SDK at all. Refusing to ship it." >&2; exit 1; }
 for recorded in $built_sdks; do
@@ -108,6 +106,9 @@ for recorded in $built_sdks; do
     fi
 done
 built_sdk="$(echo "$built_sdks" | tr '\n' ' ' | sed 's/ $//')"
+target="$out/MoltenVK-$profile-$ref"
+mkdir -p "$target"
+cp "$built" "$target/"
 cp "$work/LICENSE" "$target/LICENSE"
 cat > "$target/NOTICE.txt" <<NOTE
 MoltenVK $ref (commit $commit), modified. Built against the macOS $built_sdk SDK.
@@ -121,4 +122,4 @@ MoltenVK is licensed under the Apache License 2.0, included as LICENSE. This is 
 MoltenVK build and is not supported by the Khronos Group.
 NOTE
 echo "Built $target/libMoltenVK.dylib"
-echo "Drop that file on the MoltenVK row in GPTK Patcher Tool, or pass it to --cli --moltenvk."
+echo "Drop that file on GPTK Patcher Tool, or pass it to --cli --moltenvk."

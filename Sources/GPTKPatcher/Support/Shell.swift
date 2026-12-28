@@ -17,9 +17,9 @@ enum Shell {
         process.executableURL = URL(fileURLWithPath: executable)
         process.arguments = arguments
         process.standardInput = FileHandle.nullDevice
-        if let environment {
-            process.environment = ProcessInfo.processInfo.environment.merging(environment) { $1 }
-        }
+        // Apps opened from Finder have no locale, and ps and lsof then garble accented paths.
+        process.environment = ProcessInfo.processInfo.environment.merging(["LC_ALL": "en_US.UTF-8"]) { $1 }
+            .merging(environment ?? [:]) { $1 }
         let fm = FileManager.default
         let directory = fm.temporaryDirectory.appendingPathComponent("GPTKPatcher-command-\(UUID().uuidString)")
         try fm.createDirectory(at: directory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])

@@ -1,12 +1,14 @@
 import Foundation
 
-/// Reads Valve's text format, and changes one launch option without touching the rest of the file.
+/// Reads Valve's text format, and changes launch options without touching the rest of the file.
 enum VDF {
     private static let appsPath = ["userlocalconfigstore", "software", "valve", "steam", "apps"]
 
     private enum Token { case string(String, Range<String.Index>), open(String.Index), close(String.Index) }
 
-    private static func tokens(_ text: String) -> [Token] {
+    private static func tokens(_ string: String) -> [Token] {
+        // By code point: a quote and an accent after it would otherwise read as one character.
+        let text = string.unicodeScalars
         var result: [Token] = []
         var i = text.startIndex
         while i < text.endIndex {
@@ -64,98 +66,100 @@ enum VDF {
         return found
     }
 
-    /// Where a game's launch options are, or where they would go.
-    private struct Spot {
-        var value: Range<String.Index>?
-        var appEnd: String.Index?
+    /// Where each game's launch options are, and where new ones would go.
+    private struct Layout {
+        var values: [String: Range<String.Index>] = [:]
+        var appEnds: [String: String.Index] = [:]
         var appsEnd: String.Index?
+        var braces = 0
     }
 
-    private static func spot(for app: String, in text: String) -> Spot {
-        var spot = Spot()
+    private static func layout(of text: String) -> Layout {
+        var layout = Layout()
         var path: [String] = []
         var pending: String?
+        /// The game whose section this is.
+        var app: String? { path.count == appsPath.count + 1 && path.starts(with: appsPath) ? path.last : nil }
         for token in tokens(text) {
             switch token {
             case .string(let value, let range):
                 if let name = pending {
-                    if path == appsPath + [app], name.lowercased() == "launchoptions" { spot.value = range }
+                    if let app, name.lowercased() == "launchoptions" { layout.values[app] = range }
                     pending = nil
                 } else { pending = value }
             case .open:
+                layout.braces += 1
                 path.append((pending ?? "").lowercased())
                 pending = nil
             case .close(let index):
-                if path == appsPath + [app] { spot.appEnd = index }
-                if path == appsPath { spot.appsEnd = index }
-                path = Array(path.dropLast())
+                layout.braces += 1
+                if let app { layout.appEnds[app] = index }
+                if path == appsPath { layout.appsEnd = index }
+                _ = path.popLast()
                 pending = nil
             }
         }
-        return spot
-    }
-
-    static func launchOptions(for app: String, in text: String) -> String? {
-        spot(for: app, in: text).value.map { unescaped(String(text[$0])) }
+        return layout
     }
 
     /// Every game's launch options, by app id.
     static func launchOptions(in text: String) -> [String: String] {
-        var found: [String: String] = [:]
-        var path: [String] = []
-        var pending: String?
-        for token in tokens(text) {
-            switch token {
-            case .string(let value, _):
-                if let name = pending {
-                    if path.count == appsPath.count + 1, Array(path.dropLast()) == appsPath, name.lowercased() == "launchoptions" {
-                        found[path[appsPath.count]] = unescaped(value)
-                    }
-                    pending = nil
-                } else { pending = value }
-            case .open:
-                path.append((pending ?? "").lowercased())
-                pending = nil
-            case .close:
-                path = Array(path.dropLast())
-                pending = nil
-            }
-        }
-        return found
+        layout(of: text).values.mapValues { unescaped(String(text.unicodeScalars[$0])) }
     }
 
-    /// The file with one game's launch options replaced. Nil when it has no apps section, or when
-    /// the result doesn't read back correctly.
+    static func launchOptions(for app: String, in text: String) -> String? { launchOptions(in: text)[app] }
+
+    /// The file with one game's launch options replaced.
     static func settingLaunchOptions(_ options: String, for app: String, in text: String) -> String? {
-        let value = escaped(options)
-        let spot = spot(for: app, in: text)
-        var edited = text
-        // Adds lines above a closing brace, with the file's own indent and line endings.
-        func insert(above brace: String.Index, _ lines: (_ indent: String, _ newline: String) -> String) {
+        editingLaunchOptions([(app, { _ in options })], in: text)
+    }
+
+    /// The file with games' launch options changed, each from what it has now. Nil when the file has
+    /// no apps section, or when the result doesn't read back correctly. The file is read once
+    /// however many games change, since it is large.
+    static func editingLaunchOptions(_ edits: [Steam.Edit], in text: String) -> String? {
+        let layout = layout(of: text)
+        let scalars = text.unicodeScalars
+        let newline = text.contains("\r\n") ? "\r\n" : "\n"
+        var wanted: [String: String] = [:]
+        for (app, edit) in edits {
+            wanted[app] = edit(wanted[app] ?? layout.values[app].map { unescaped(String(scalars[$0])) } ?? "")
+        }
+        // Lines above a closing brace, with the file's own indent and line endings.
+        func lines(above brace: String.Index, _ make: (_ indent: String) -> String) -> (Range<String.Index>, String) {
             var start = brace
-            while start > edited.startIndex, " \t".contains(edited[edited.index(before: start)]) {
-                start = edited.index(before: start)
+            while start > scalars.startIndex, " \t".unicodeScalars.contains(scalars[scalars.index(before: start)]) {
+                start = scalars.index(before: start)
             }
-            let indent = String(edited[start..<brace])
-            let newline = edited.contains("\r\n") ? "\r\n" : "\n"
-            let ownLine = start == edited.startIndex || edited[edited.index(before: start)].isNewline
-            edited.insert(contentsOf: (ownLine ? "" : newline) + lines(indent + "\t", newline), at: start)
+            let ownLine = start == scalars.startIndex || "\r\n".unicodeScalars.contains(scalars[scalars.index(before: start)])
+            return (start..<start, (ownLine ? "" : newline) + make(String(scalars[start..<brace]) + "\t"))
         }
-        if let range = spot.value {
-            edited.replaceSubrange(range, with: value)
-        } else if let end = spot.appEnd {
-            insert(above: end) { "\($0)\"LaunchOptions\"\t\t\"\(value)\"\($1)" }
-        } else if let end = spot.appsEnd {
-            insert(above: end) { "\($0)\"\(app)\"\($1)\($0){\($1)\($0)\t\"LaunchOptions\"\t\t\"\(value)\"\($1)\($0)}\($1)" }
-        } else {
-            return nil
+        var changes: [(range: Range<String.Index>, text: String)] = []
+        var added = 0
+        for (app, options) in wanted.sorted(by: { $0.key < $1.key }) {
+            let value = escaped(options)
+            if let range = layout.values[app] {
+                changes.append((range, value))
+            } else if let end = layout.appEnds[app] {
+                changes.append(lines(above: end) { "\($0)\"LaunchOptions\"\t\t\"\(value)\"\(newline)" })
+            } else if let end = layout.appsEnd {
+                changes.append(lines(above: end) { "\($0)\"\(app)\"\(newline)\($0){\(newline)\($0)\t\"LaunchOptions\"\t\t\"\(value)\"\(newline)\($0)}\(newline)" })
+                added += 1
+            } else {
+                return nil
+            }
         }
-        let before = tokens(text), after = tokens(edited)
-        func braces(_ list: [Token]) -> Int {
-            list.reduce(0) { if case .string = $1 { return $0 } else { return $0 + 1 } }
+        var result = ""
+        var position = text.startIndex
+        for change in changes.sorted(by: { $0.range.lowerBound < $1.range.lowerBound }) {
+            result += text[position..<change.range.lowerBound] + change.text
+            position = change.range.upperBound
         }
-        guard launchOptions(for: app, in: edited) == options, braces(after) - braces(before) == (spot.appEnd == nil && spot.value == nil ? 2 : 0)
+        result += text[position...]
+        let after = Self.layout(of: result)
+        guard after.braces - layout.braces == 2 * added,
+              wanted.allSatisfy({ app, options in after.values[app].map { unescaped(String(result.unicodeScalars[$0])) } == options })
         else { return nil }
-        return edited
+        return result
     }
 }

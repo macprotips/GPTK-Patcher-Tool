@@ -43,7 +43,7 @@ extension NotProton {
         }
     }
 
-    private static func leftUnchanged(_ issue: String) -> PatchError { .io("NotProton’s copy was left unchanged. " + issue) }
+    private static func leftUnchanged(_ issue: String) -> PatchError { .io("NotProton's copy was left unchanged. " + issue) }
 
     // MARK: Updating the copies
 
@@ -136,7 +136,7 @@ extension NotProton {
             func checkToolkit(_ lib: URL) throws {
                 try GPTKSource.validateLib(lib)
                 guard fm.isDirectory(folder) else {
-                    throw PatchError.io("NotProton’s toolkit folder does not match this CrossOver. Reinstall the runner in NotProton.")
+                    throw PatchError.io("NotProton's toolkit folder does not match this CrossOver. Reinstall the runner in NotProton.")
                 }
                 if FileSafety.exists(target), let issue = D3DMetalSafety.replacementIssue(lib, replacing: target, approved: approved[target.standardizedFileURL]) {
                     throw leftUnchanged(issue)

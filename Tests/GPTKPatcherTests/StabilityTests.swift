@@ -102,12 +102,21 @@ final class StabilityTests: XCTestCase {
         app.appendingPathComponent("Contents/SharedSupport/CrossOver/lib/dxmt")
     }
 
+    /// Makes a stand-in library pass for MoltenVK, which an import checks by its name inside.
+    func markAsMoltenVK(_ url: URL) throws {
+        let handle = try FileHandle(forWritingTo: url)
+        defer { try? handle.close() }
+        try handle.seekToEnd()
+        try handle.write(contentsOf: Data("MoltenVK".utf8))
+    }
+
     /// A stored MoltenVK build with a given name and contents.
     func moltenVKBuild(named name: String, binary: String) throws -> MoltenVKBuild {
         let source = root.appendingPathComponent("\(name)/libMoltenVK.dylib")
         try fm.createDirectory(at: source.deletingLastPathComponent(), withIntermediateDirectories: true)
         if FileSafety.exists(source) { try fm.removeItem(at: source) }
         try fm.copyItem(at: URL(fileURLWithPath: binary), to: source)
+        try markAsMoltenVK(source)
         return try MoltenVKLibrary.importBuild(source, directory: root.appendingPathComponent("mvk-library")) { _ in }
     }
 
@@ -118,8 +127,10 @@ final class StabilityTests: XCTestCase {
         if let arch {
             try Shell.check("/usr/bin/lipo", ["/usr/bin/true", "-thin", arch, "-output", source.path])
         } else {
+            if FileSafety.exists(source) { try fm.removeItem(at: source) }
             try fm.copyItem(at: URL(fileURLWithPath: "/usr/bin/true"), to: source)
         }
+        try markAsMoltenVK(source)
         return try MoltenVKLibrary.importBuild(source, directory: root.appendingPathComponent("mvk-library")) { _ in }
     }
 

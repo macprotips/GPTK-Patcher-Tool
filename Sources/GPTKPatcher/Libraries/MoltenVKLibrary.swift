@@ -133,10 +133,14 @@ enum MoltenVKLibrary {
             guard !architectures.isEmpty else {
                 throw PatchError.io("\(dylib.lastPathComponent) is not a macOS library. Pick the libMoltenVK.dylib from a MoltenVK build.")
             }
+            guard let contents = try? Data(contentsOf: dylib, options: .mappedIfSafe), contents.range(of: Data("MoltenVK".utf8)) != nil else {
+                throw PatchError.io("\(dylib.lastPathComponent) isn't MoltenVK. Pick the libMoltenVK.dylib from a MoltenVK build.")
+            }
             try FileManager.default.copyItem(at: dylib, to: staging.appendingPathComponent(dylibName))
             try BuildLibrary.clean(staging, token: token)
-            let name = buildName(from: source)
-            let manifest = Manifest(name: name, version: version(of: dylib), architectures: architectures,
+            let version = version(of: dylib)
+            let name = buildName(from: source, version: version)
+            let manifest = Manifest(name: name, version: version, architectures: architectures,
                                     importedAt: Date(), sourceName: source.lastPathComponent)
             try JSONFile.write(manifest, to: staging.appendingPathComponent(manifestName))
             let target = try BuildLibrary.store(staging, as: name, in: directory)
@@ -206,10 +210,12 @@ enum MoltenVKLibrary {
         return fallback
     }
 
-    /// The file's name, or its folder's for a bare libMoltenVK.dylib.
-    private static func buildName(from source: URL) -> String {
+    /// The file's name, or its folder's for a bare libMoltenVK.dylib. A folder like Downloads says
+    /// nothing, so the version is used there.
+    private static func buildName(from source: URL, version: String?) -> String {
         let name = BuildLibrary.stem(of: source.lastPathComponent)
         let folder = source.deletingLastPathComponent().lastPathComponent
-        return name.lowercased() == "libmoltenvk" && !folder.isEmpty ? folder : name
+        guard name.lowercased() == "libmoltenvk", !folder.isEmpty else { return name }
+        return ["downloads", "desktop", "documents"].contains(folder.lowercased()) ? "MoltenVK " + (version ?? "build") : folder
     }
 }

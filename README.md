@@ -28,7 +28,8 @@ notarized). DXMT, DXVK and Vulkan support is beta.
 
 A duplicate is saved to `/Applications` under a name that lists what it carries, such as
 `CrossOver (GPTK 4.0b3).app`. Patching in place changes your installed CrossOver, and a CrossOver
-update wipes the patch, so a duplicate is the safer choice.
+update wipes the patch, so a duplicate is the safer choice. A CrossOver patched in place while it
+is still in Downloads moves to Applications.
 
 Originals are kept beside the replacements as `.stock`, and a failed or cancelled patch rolls back.
 

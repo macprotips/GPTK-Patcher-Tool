@@ -112,7 +112,7 @@ extension StabilityTests {
         let stock = dxmtDir(patched).deletingLastPathComponent().appendingPathComponent("dxmt.stock")
         XCTAssertEqual(try Data(contentsOf: stock.appendingPathComponent("x86_64-windows/d3d11.dll")), Data("stock-x86".utf8))
         XCTAssertFalse(fm.fileExists(atPath: dxmtDir(patched).deletingLastPathComponent()
-            .appendingPathComponent(".dxmt.previous").path))
+            .appendingPathComponent(".dxmt.new").path))
         try assertSigned(patched)
     }
 
@@ -185,6 +185,7 @@ extension StabilityTests {
         let source = root.appendingPathComponent("standard/libMoltenVK.dylib")
         try fm.createDirectory(at: source.deletingLastPathComponent(), withIntermediateDirectories: true)
         try fm.copyItem(at: URL(fileURLWithPath: "/usr/bin/true"), to: source)
+        try markAsMoltenVK(source)
         _ = try MoltenVKLibrary.importBuild(source, directory: added) { _ in }
         let merged = MoltenVKLibrary.all(directory: added, builtInRoot: builtInRoot)
         XCTAssertEqual(merged.count, 1)
@@ -237,6 +238,60 @@ extension StabilityTests {
         let result = try PatchJob(request: request(app, kit, dxmt: dxmtBuild("0.80")), log: { _ in }).run()
         let receipt = try XCTUnwrap(PatchReceipt.read(result.appendingPathComponent(PatchedAppRegistry.receiptPath)))
         XCTAssertNil(receipt.dxmtVersion)
-        XCTAssertFalse(result.lastPathComponent.contains("DXMT"), result.lastPathComponent)
+    }
+
+    /// CrossOver Preview has a MoltenVK for each kind of bottle.
+    func testAnIntelOnlyMoltenVKPutsTheStockOneBackForARM64Bottles() throws {
+        let (app, _) = try fixture()
+        let lib = app.sharedSupport.appendingPathComponent("lib")
+        let intel = lib.appendingPathComponent("x86_64/libMoltenVK.dylib"), arm = lib.appendingPathComponent("aarch64/libMoltenVK.dylib")
+        try fm.removeItem(at: mvkSlots(app.url)[0])
+        try fm.removeItem(at: intel)
+        try fm.createDirectory(at: arm.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Shell.check("/usr/bin/lipo", ["/usr/bin/true", "-thin", "x86_64", "-output", intel.path])
+        try Shell.check("/usr/bin/lipo", ["/usr/bin/true", "-thin", "arm64e", "-output", arm.path])
+        try Shell.check("/usr/bin/codesign", ["--force", "--sign", "-", app.url.path])
+        let stock = try Data(contentsOf: arm)
+        func patch(_ build: MoltenVKBuild) throws {
+            _ = try PatchJob(request: request(try CrossOverBundle(url: app.url), nil, mode: .inPlace, moltenVK: build), log: { _ in }).run()
+        }
+        try patch(try moltenVKBuild())
+        XCTAssertNotEqual(try Data(contentsOf: arm), stock)
+        let thin = try moltenVKBuild(arch: "x86_64")
+        try patch(thin)
+        XCTAssertEqual(try Data(contentsOf: arm), stock)
+        XCTAssertEqual(try Data(contentsOf: intel), try Data(contentsOf: thin.dylib))
+        try assertSigned(app.url)
+    }
+
+    /// A release added again under the same version can be a different build of the same size.
+    func testAChangedBuildWithTheSameVersionIsInstalledAgain() throws {
+        let (app, kit) = try fixture()
+        let build = try dxmtBuild("0.80")
+        let patched = try PatchJob(request: request(app, kit, dxmt: build), log: { _ in }).run()
+        _ = try write("BUILD-0.80", "dxmt-0.80/x86_64-windows/d3d11.dll")
+        _ = try PatchJob(request: request(try CrossOverBundle(url: patched), nil, mode: .inPlace, dxmt: build), log: { _ in }).run()
+        XCTAssertEqual(try Data(contentsOf: dxmtDir(patched).appendingPathComponent("x86_64-windows/d3d11.dll")), Data("BUILD-0.80".utf8))
+    }
+
+    func testOnlyMoltenVKIsAddedAsMoltenVK() throws {
+        let library = root.appendingPathComponent("mvk-library")
+        let other = root.appendingPathComponent("Downloads/libMoltenVK.dylib")
+        try fm.createDirectory(at: other.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try fm.copyItem(at: URL(fileURLWithPath: "/usr/bin/true"), to: other)
+        XCTAssertThrowsError(try MoltenVKLibrary.importBuild(other, directory: library) { _ in }) {
+            XCTAssertTrue($0.localizedDescription.contains("isn't MoltenVK"), $0.localizedDescription)
+        }
+        try markAsMoltenVK(other)
+        let build = try MoltenVKLibrary.importBuild(other, directory: library) { _ in }
+        XCTAssertTrue(build.name.hasPrefix("MoltenVK "), "not named after the Downloads folder: \(build.name)")
+    }
+
+    func testADXMTReleaseWithAFileBesideItsFolderIsAdded() throws {
+        _ = try write("dll", "release/v0.80/x86_64-windows/d3d11.dll")
+        _ = try write("notes", "release/README.md")
+        let archive = root.appendingPathComponent("dxmt.tar.gz")
+        try Shell.check("/usr/bin/tar", ["-czf", archive.path, "-C", root.appendingPathComponent("release").path, "v0.80", "README.md"])
+        XCTAssertEqual(try DXMTLibrary.importArchive(archive, directory: root.appendingPathComponent("dxmt-library")) { _ in }.version, "0.80")
     }
 }

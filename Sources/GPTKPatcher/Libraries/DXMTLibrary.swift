@@ -46,8 +46,7 @@ enum DXMTLibrary {
         try BuildLibrary.withImportFolders(in: directory) { unpacked, _ in
             try BuildLibrary.unpack(archive, into: unpacked, token: token, log: log)
             // Most releases wrap everything in one folder named after the version.
-            let folders = BuildLibrary.folders(in: unpacked)
-            let wrapper = folders.count == 1 && FileManager.default.isDirectory(folders[0]) ? folders[0] : nil
+            let wrapper = isValid(unpacked) ? nil : BuildLibrary.folders(in: unpacked).first(where: isValid)
             let payload = wrapper ?? unpacked
             guard isValid(payload) else {
                 throw PatchError.io("That archive doesn't contain a DXMT build. Expected a folder with x86_64-windows/d3d11.dll inside, like the .tar.gz from the DXMT releases page.")

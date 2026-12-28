@@ -65,13 +65,8 @@ enum Steam {
         guard let config, let text = try? String(contentsOf: config, encoding: .utf8) else {
             throw PatchError.io("Steam's settings could not be read. Open Steam and sign in once, then try again.")
         }
-        var edited = text
-        for (app, edit) in edits {
-            let options = edit(VDF.launchOptions(for: app, in: edited) ?? "")
-            guard let next = VDF.settingLaunchOptions(options, for: app, in: edited) else {
-                throw PatchError.io("Steam's settings are not laid out as expected, so nothing was changed.")
-            }
-            edited = next
+        guard let edited = VDF.editingLaunchOptions(edits, in: text) else {
+            throw PatchError.io("Steam's settings are not laid out as expected, so nothing was changed.")
         }
         return (config, text, edited)
     }

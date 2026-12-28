@@ -68,7 +68,7 @@ enum CommandLineTool {
             guard let running = BottleEnv.runningBottle(for: bottle) else { print("Nothing from the \(name) bottle is running."); exit(0) }
             print("\(dryRun ? "Running in" : "Ending") \(name): server \(running.serverPID.map(String.init) ?? "none"), \(running.clientPIDs.count) program(s)\(running.isStale ? ", stale session" : ""), pids \(running.clientPIDs.map(String.init).joined(separator: " "))")
             if dryRun { exit(0) }
-            try BottleEnv.quit(running)
+            BottleEnv.quit(running)
             if let left = BottleEnv.runningBottle(for: bottle) { print("Still running: \(left.clientPIDs.count) program(s)"); exit(2) }
             print("Done. Nothing from the \(name) bottle is running.")
             exit(0)
@@ -117,6 +117,9 @@ enum CommandLineTool {
                 exit(badUsage)
             }
             if !inPlace, !positional[2].lowercased().hasSuffix(".app") { fail("the destination must end in .app", status: badUsage) }
+            if notProton, fps != nil || hud || !bottles.isEmpty {
+                fail("--fps, --hud and --bottle change CrossOver's settings, which NotProton doesn't read", status: badUsage)
+            }
             if moltenVK != nil, kosmicKrisp != nil { fail("pass --moltenvk or --kosmickrisp, not both", status: badUsage) }
         }
     }
@@ -133,6 +136,7 @@ enum CommandLineTool {
                 let lock = try OperationLock()
                 defer { lock.unlock() }
                 if try NotProton.update(from: result, approved: request.approvedRunners) { print("Updated NotProton's copy.") }
+                if let games = request.moltenVK?.catalogue?.games { print("\(games) still need their launch options. Add them from the app.") }
             }
             print(result.path)
             exit(0)

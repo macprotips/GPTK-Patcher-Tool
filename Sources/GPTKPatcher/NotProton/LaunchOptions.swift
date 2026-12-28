@@ -8,17 +8,38 @@ enum LaunchOptions {
             .map { NSRange(options.startIndex..<$0.lowerBound, in: options) }
     }
 
-    /// One variable and its value, bare or quoted. Doesn't match the end of a longer name.
+    /// One variable and its value: bare, quoted or escaped, as a shell reads it. Doesn't match the
+    /// end of a longer name.
     private static func pattern(_ name: String) -> NSRegularExpression {
         try! NSRegularExpression(pattern: "(?<![A-Za-z0-9_])" + NSRegularExpression.escapedPattern(for: name)
-                                 + #"=("[^"]*"|'[^']*'|\S*)[ \t]*"#)
+                                 + #"=((?:"(?:\\.|[^"\\])*"|'[^']*'|\\.|[^\s"'\\])*)[ \t]*"#)
+    }
+
+    /// A value without its quotes and escapes.
+    private static func unquoted(_ raw: Substring) -> String {
+        var out = "", quote: Character?, escaped = false
+        for character in raw {
+            if escaped {
+                out.append(character)
+                escaped = false
+            } else if character == "\\", quote != "'" {
+                escaped = true
+            } else if character == quote {
+                quote = nil
+            } else if quote == nil, character == "\"" || character == "'" {
+                quote = character
+            } else {
+                out.append(character)
+            }
+        }
+        return out
     }
 
     static func value(of name: String, in options: String) -> String? {
         guard let scope = variables(in: options),
               let match = pattern(name).firstMatch(in: options, range: scope),
               let range = Range(match.range(at: 1), in: options) else { return nil }
-        return options[range].trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
+        return unquoted(options[range])
     }
 
     /// The options with a variable set, or removed for nil. It goes in front of the whole line, so

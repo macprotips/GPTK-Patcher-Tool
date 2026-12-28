@@ -20,8 +20,10 @@ struct PatchRequest: Sendable {
     /// Where the Vulkan loader and the switch come from.
     var kosmicKrispSupport: URL? = KosmicKrispLibrary.bundled
     let mode: PatchMode
-    /// Moves an app patched in place into Applications. Off for NotProton, which tracks it by path.
+    /// Moves an app patched in place into Applications, for one still in Downloads. Off for NotProton,
+    /// which tracks it by path.
     var moveToApplications = true
+    var downloadsFolder = PatchJob.downloadsFolder
     /// Where a duplicate goes. In place, the source app itself.
     let destination: URL
     let applicationsFolder: URL
@@ -44,7 +46,7 @@ enum PatchStep: Int, CaseIterable, Sendable {
 
     func title(for mode: PatchMode) -> String {
         switch self {
-        case .checkingToolkit: return "Checking the toolkit"
+        case .checkingToolkit: return "Checking your choices"
         case .verifying: return "Verifying CrossOver"
         case .copying: return mode == .copy ? "Copying CrossOver" : "Preparing CrossOver"
         case .installing: return "Installing components"

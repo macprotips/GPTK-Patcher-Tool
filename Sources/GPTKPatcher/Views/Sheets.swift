@@ -25,7 +25,7 @@ struct WhatChangesPopover: View {
         bullet("Patches the CrossOver NotProton copies from, then updates NotProton's own copy and keeps NotProton's changes there.")
         bullet("Replaces D3DMetal with the toolkit's, keeping the original.")
         bullet("Replaces DXMT, DXVK or MoltenVK when you choose a build, keeping the original. MoltenVK games get the launch options they need, and Steam restarts first, with your OK, if it is open.")
-        bullet("Adds KosmicKrisp when you choose it. Turn it on for each game with KosmicKrisp….")
+        bullet("Adds KosmicKrisp when you choose it. Turn it on for each game with the KosmicKrisp button.")
         bullet("Adds the file DLSS games look for. Turn DLSS on per game in NotProton's panel in Steam.")
         bullet("Signs the patched app so macOS opens it.")
         bullet("On NotProton's ARM64 versions, D3DMetal needs NotProton 1.3.1 or later and GPTK 4 beta 4 or later.")

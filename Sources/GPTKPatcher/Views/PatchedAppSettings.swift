@@ -42,7 +42,7 @@ struct PatchedAppSettings: View {
     /// Follows each key, where a number field waits for Return and leaves Apply greyed out until then.
     private var fpsText: Binding<String> {
         Binding(get: { values.fpsValue == 0 ? "" : String(values.fpsValue) },
-                set: { values.fpsValue = Int($0.filter(\.isNumber).prefix(4)) ?? 0 })
+                set: { values.fpsValue = min(Int($0.filter(\.isNumber).prefix(4)) ?? 0, 1000) })
     }
 
     var body: some View {
@@ -146,12 +146,17 @@ struct PatchedAppSettings: View {
                         .frame(width: 48)
                         .accessibilityLabel("Frame rate limit")
                     Stepper("", value: $values.fpsValue, in: 1...1000).labelsHidden()
+                        .accessibilityLabel("Frame rate limit")
                     Text("fps").foregroundStyle(.secondary)
                 }
                 Toggle("", isOn: $values.fpsEnabled).toggleStyle(.switch).controlSize(.small).labelsHidden()
                     .accessibilityLabel("Frame Rate Cap")
             }
             .frame(minHeight: 24)
+            if values.fpsEnabled, values.fpsValue == 0 {
+                // Says why Apply is greyed out.
+                Text("Enter a frame rate from 1 to 1000.").font(.caption).foregroundStyle(.secondary).padding(.top, -10)
+            }
 
             HStack(spacing: 8) {
                 settingLabel("Metal Performance HUD", "Shows the frame rate and GPU use on top of games.")
@@ -196,25 +201,16 @@ struct PatchedAppSettings: View {
             CaptionWarning(error)
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            Button {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(error, forType: .string)
-            } label: {
-                Image(systemName: "doc.on.doc")
-            }
-            .buttonStyle(.borderless)
-            .controlSize(.small)
-            .help("Copy this message")
-            .accessibilityLabel("Copy the error message")
+            CopyButton(text: error).controlSize(.small)
         }
     }
 
     private var footer: some View {
         HStack(spacing: 10) {
             if error == nil, applied, !isDirty {
-                Label("Applied", systemImage: "checkmark.circle.fill")
+                // Only the mark is green, since green text is hard to read.
+                Text("\(Text(Image(systemName: "checkmark.circle.fill")).foregroundStyle(.green)) Applied")
                     .font(.caption)
-                    .foregroundStyle(.green)
             }
             Spacer()
             if scope.bottle != nil {
@@ -237,7 +233,7 @@ struct PatchedAppSettings: View {
         }) {
             Text(running.isStale
                  ? "It was started by a CrossOver that was moved or renamed, and won't work until it's quit."
-                 : "Changes apply the next time it starts. Quit it to apply them now.")
+                 : "Quit it to change its settings.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -266,7 +262,7 @@ struct PatchedAppSettings: View {
             var parts: [String] = []
             let cap = CXConfig.value(of: FrameCap.variable, in: bottle.conf).flatMap(Int.init)
                 ?? DXMTConfig.frameRate(in: CXConfig.value(of: "DXMT_CONFIG", in: bottle.conf))
-            if let cap { parts.append("cap \(cap) fps") }
+            if let cap { parts.append(cap == 0 ? "no cap" : "cap \(cap) fps") }
             if let hud = CXConfig.value(of: "MTL_HUD_ENABLED", in: bottle.conf) { parts.append("HUD \(hud == "1" ? "on" : "off")") }
             if let m4 = CXConfig.value(of: Metal4Option.variable, in: bottle.conf) { parts.append("Metal 4 \(Metal4Mode.from(stored: m4).title.lowercased())") }
             return parts.isEmpty ? nil : (bottle, "\(bottle.name) (\(parts.joined(separator: ", ")))")
@@ -303,7 +299,7 @@ struct PatchedAppSettings: View {
             let left = await Task.detached { () -> BottleEnv.RunningBottle? in
                 let targets = bottle.map { [BottleEnv.runningBottle(for: $0)].compactMap { $0 } }
                     ?? BottleEnv.runningBottles(startedFrom: location)
-                for target in targets { try? BottleEnv.quit(target) }
+                targets.forEach(BottleEnv.quit)
                 return Self.scan(bottle, app: location)
             }.value
             quitting = false

@@ -15,7 +15,7 @@ struct FrameworkOverridesSheet: View {
                     ForEach(engine.frameworkOverrides) { entry in
                         if entry.id != engine.frameworkOverrides.first?.id { Divider() }
                         VStack(alignment: .leading, spacing: 6) {
-                            Text(entry.label).fontWeight(.medium)
+                            Text(entry.steamAppID.flatMap { id in engine.steamGames.first { $0.id == id }?.name } ?? entry.label).fontWeight(.medium)
                             if entry.versionSelection {
                                 Text("Set in CrossOver's Graphics settings. Intel bottles use GPTK 3, and ARM64 bottles may use Wine's own graphics instead. Change it there to use the patched toolkit.")
                                     .fixedSize(horizontal: false, vertical: true)

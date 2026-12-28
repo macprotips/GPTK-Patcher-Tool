@@ -66,6 +66,7 @@ extension StabilityTests {
         document.scroll(NSPoint(x: 0, y: document.bounds.maxY))
         XCTAssertEqual(scroll.documentVisibleRect.maxY, document.bounds.maxY, accuracy: 1)
 
+        engine.unpackError = nil
         engine.destination = nil
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.45))
         XCTAssertEqual(window.contentLayoutRect.height, view.fittingSize.height - view.safeAreaInsets.top, accuracy: 1)
@@ -251,6 +252,7 @@ XCTAssertLessThan(size.height, 840, "\(name) exceeds a typical laptop display he
         let dylib = root.appendingPathComponent("\(name)/libMoltenVK.dylib")
         try fm.createDirectory(at: dylib.deletingLastPathComponent(), withIntermediateDirectories: true)
         try fm.copyItem(at: URL(fileURLWithPath: "/usr/bin/true"), to: dylib)
+        try markAsMoltenVK(dylib)
         engine.importMoltenVK(from: dylib)
         while engine.isImporting { try await Task.sleep(for: .milliseconds(20)) }
         let added = try XCTUnwrap(engine.selectedMoltenVK)
@@ -296,5 +298,24 @@ XCTAssertLessThan(size.height, 840, "\(name) exceeds a typical laptop display he
         engine.selectToolkit(kit)
         XCTAssertNil(engine.importingImage)
         XCTAssertTrue(engine.isReady)
+    }
+
+    @MainActor func testAFileDroppedOnAResultScreenStartsANewPatch() {
+        let engine = PatchEngine(bottles: [])
+        engine.destination = .crossOver
+        engine.phase = .failed(Failure(title: "Couldn't patch CrossOver", message: "disk full"))
+        engine.unpackError = "old"
+        engine.receive([])
+        XCTAssertEqual(engine.phase, .idle)
+        XCTAssertNil(engine.unpackError)
+        engine.isQuittingCrossOver = true
+        XCTAssertEqual(engine.receive([URL(fileURLWithPath: "/tmp/libMoltenVK.dylib")]), 0, "nothing is taken while CrossOver is being quit")
+    }
+
+    @MainActor func testADamagedArchiveIsNotBlamedOnFreeSpace() throws {
+        let archive = try write("not an archive", "broken.tar.gz")
+        XCTAssertThrowsError(try DXMTLibrary.importArchive(archive, directory: root.appendingPathComponent("dxmt-library")) { _ in }) {
+            XCTAssertEqual(PatchEngine.reason(for: $0), "This archive couldn't be unpacked. It may be damaged, so download it again.")
+        }
     }
 }

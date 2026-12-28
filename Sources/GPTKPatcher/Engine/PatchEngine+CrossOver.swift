@@ -13,6 +13,7 @@ extension PatchEngine {
     /// Rereads what can change while the window is in the background.
     func windowBecameActive() {
         guard !isBusy else { return }
+        notProtonInstalled = NotProton.isInstalled
         refreshPatchedApps()
         guard forNotProton else {
             if let url = crossOverURL { refreshIfChanged(url) }
@@ -55,7 +56,10 @@ extension PatchEngine {
         // NotProton only uses the CrossOver apps it was set up with.
         if forNotProton, !isNotProtons(url) { return }
         defer { refreshNotProton() }
-        if crossOverURL != url { keptOverrides.removeAll() }
+        if crossOverURL != url {
+            keptOverrides.removeAll()
+            notProtonUpdateError = nil
+        }
         crossOverURL = url
         crossOverInstructions = nil
         if case .cancelled = phase { phase = .idle }
@@ -69,16 +73,14 @@ extension PatchEngine {
             crossOver = nil
             crossOverStatus = .failed(Self.reason(for: error))
             if case PatchError.firstLaunchRequired = error {
-                crossOverInstructions = error.localizedDescription
-                    + (forNotProton ? " This window checks again when you come back to it."
-                                    : " Then drop it here again, or click Change….")
+                crossOverInstructions = error.localizedDescription + " This window checks again when you come back to it."
             }
         }
     }
 
     /// Starts on the CrossOver in Applications. A choice already made is kept.
     func selectDefaultCrossOver() {
-        guard !forNotProton, crossOverURL == nil, !isBusy else { return }
+        guard !forNotProton, crossOverURL == nil, !isRunning else { return }
         let home = FileManager.default.homeDirectoryForCurrentUser
         let candidates = ["CrossOver.app", "CrossOver Preview.app"].flatMap {
             ["/Applications/" + $0, home.appendingPathComponent("Applications/" + $0).path]

@@ -144,7 +144,7 @@ struct KosmicKrispButton: View {
 struct KosmicKrispPopover: View {
     @Bindable var engine: PatchEngine
     @State private var gameID = ""
-    @State private var on = true
+    @State private var on = false
     @State private var confirmRestart = false
 
     private var game: Steam.Game? { engine.steamGames.first { $0.id == gameID } }
@@ -200,7 +200,7 @@ struct KosmicKrispPopover: View {
         }
         .onChange(of: gameID) {
             engine.clearLaunchOptionsResult()
-            on = gameID.isEmpty || !current
+            on = current
         }
         .steamRestartConfirmation(isPresented: $confirmRestart, button: "Restart Steam and Apply", action: apply)
     }
@@ -222,7 +222,7 @@ struct KosmicKrispSetupNote: View {
             if engine.steamGames.isEmpty {
                 EmptyView()
             } else if waiting == 0 {
-                Notice(.success, "Every game uses KosmicKrisp. KosmicKrisp… switches one back to MoltenVK.")
+                Notice(.success, "Every game uses KosmicKrisp. The KosmicKrisp button switches one back to MoltenVK.")
             } else {
                 Notice(kind: .info, text: "KosmicKrisp is installed. Games keep using MoltenVK until you turn it on for them.",
                        symbol: "cpu", action: { EmptyView() }) {

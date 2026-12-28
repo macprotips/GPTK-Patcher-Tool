@@ -95,7 +95,7 @@ extension StabilityTests {
         job.forNotProton = true
         job.notProtonRunners = root.appendingPathComponent("runners")
         XCTAssertThrowsError(try PatchJob(request: job, log: { _ in }).run()) { error in
-            XCTAssertTrue(error.localizedDescription.contains("NotProton’s copy was left unchanged"), error.localizedDescription)
+            XCTAssertTrue(error.localizedDescription.contains("NotProton's copy was left unchanged"), error.localizedDescription)
         }
         XCTAssertNil(PatchReceipt.read(patched.sharedSupport.appendingPathComponent(PatchedAppRegistry.receiptName))?.dxmtVersion,
                      "the app was not patched")
@@ -379,5 +379,26 @@ extension StabilityTests {
         XCTAssertTrue(engine.moltenVKIsSetUp(game: doom, for: build), "a cap added afterwards goes in front")
         engine.steamLaunchOptions = [doom.id: "%command% +r_renderapi 1"]
         XCTAssertFalse(engine.moltenVKIsSetUp(game: doom, for: build))
+    }
+
+    func testAVariableWithEscapedOrPartQuotedSpacesIsOneValue() {
+        for (value, path) in [(#"/Users/me/Application\ Support/D3DMetal"#, "/Users/me/Application Support/D3DMetal"),
+                              (#""/Users/me/My Kits"/D3DMetal"#, "/Users/me/My Kits/D3DMetal"),
+                              (#"'/Users/me/My Kits/D3DMetal'"#, "/Users/me/My Kits/D3DMetal")] {
+            let options = "D3DMETAL_FRAMEWORK_PATH=\(value) %command% -x"
+            XCTAssertEqual(LaunchOptions.value(of: "D3DMETAL_FRAMEWORK_PATH", in: options), path)
+            XCTAssertEqual(LaunchOptions.setting("D3DMETAL_FRAMEWORK_PATH", to: nil, in: options), "%command% -x")
+        }
+    }
+
+    /// Steam's settings hold friends' names, which can start with a combining mark.
+    func testANameStartingWithACombiningMarkDoesNotHideLaunchOptions() throws {
+        let file = "\"UserLocalConfigStore\"\n{\n\t\"friends\"\n\t{\n\t\t\"name\"\t\t\"\u{0301}e\u{200D}\"\n\t}\n"
+            + "\t\"Software\"\n\t{\n\t\t\"Valve\"\n\t\t{\n\t\t\t\"Steam\"\n\t\t\t{\n\t\t\t\t\"apps\"\n\t\t\t\t{\n"
+            + "\t\t\t\t\t\"10\"\n\t\t\t\t\t{\n\t\t\t\t\t\t\"LaunchOptions\"\t\t\"\u{0301}-x\"\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t}\n\t\t}\n\t}\n}\n"
+        XCTAssertEqual(VDF.launchOptions(in: file), ["10": "\u{0301}-x"])
+        let edited = try XCTUnwrap(VDF.settingLaunchOptions("-y", for: "10", in: file))
+        XCTAssertEqual(VDF.launchOptions(for: "10", in: edited), "-y")
+        XCTAssertEqual(VDF.values(of: "name", in: edited), ["\u{0301}e\u{200D}"])
     }
 }

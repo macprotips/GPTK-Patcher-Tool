@@ -75,7 +75,7 @@ extension StabilityTests {
             for allow in [false, true] {
                 job.approvedDowngrade = allow ? approval : nil
                 XCTAssertThrowsError(try PatchJob(request: job, log: { _ in }).run()) { error in
-                    XCTAssertTrue(error.localizedDescription.contains("arm64"), error.localizedDescription)
+                    XCTAssertTrue(error.localizedDescription.contains("ARM64"), error.localizedDescription)
                 }
             }
             XCTAssertEqual(try CrossOverBundle(url: app.url).installedD3DMetalVersion, beforeVersion)
@@ -206,7 +206,7 @@ extension StabilityTests {
         // An earlier bad patch can leave both the backup and the current toolkit without ARM files.
         try fm.removeItem(at: current.appendingPathComponent(D3DMetalSafety.framework))
         try fm.copyItem(at: file, to: current.appendingPathComponent(D3DMetalSafety.framework))
-        XCTAssertTrue(try XCTUnwrap(D3DMetalSafety.replacementIssue(lib, replacing: current, approved: approval)).contains("arm64"))
+        XCTAssertTrue(try XCTUnwrap(D3DMetalSafety.replacementIssue(lib, replacing: current, approved: approval)).contains("ARM64 bottles"))
     }
 
     /// An Intel-only Preview may drop d3d12core only when its original toolkit shows it never had one.
@@ -247,7 +247,7 @@ extension StabilityTests {
         let binary = kit.lib.appendingPathComponent(D3DMetalSafety.framework)
         try fm.removeItem(at: binary)
         try Shell.check("/usr/bin/lipo", ["/usr/bin/true", "-thin", "x86_64", "-output", binary.path])
-        XCTAssertTrue(try XCTUnwrap(D3DMetalSafety.replacementIssue(kit.lib, replacing: app.gptkDirectory())).contains("arm64"))
+        XCTAssertTrue(try XCTUnwrap(D3DMetalSafety.replacementIssue(kit.lib, replacing: app.gptkDirectory())).contains("ARM64 bottles"))
         XCTAssertThrowsError(try PatchJob(request: request(app, kit), log: { _ in }).run())
         try fm.removeItem(at: binary)
         try fm.copyItem(at: URL(fileURLWithPath: "/usr/bin/true"), to: binary)

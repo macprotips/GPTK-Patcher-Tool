@@ -34,10 +34,15 @@ extension PatchEngine {
             crossOver.quitEverything()
             await MainActor.run {
                 self.isQuittingCrossOver = false
-                self.reset()
-                self.patch()
+                self.retry()
             }
         }
+    }
+
+    /// Back to the form, then patches again if nothing stands in the way.
+    func retry() {
+        reset()
+        patch()
     }
 
     private func startPatch(approved: DowngradeReview?) {
@@ -88,7 +93,8 @@ extension PatchEngine {
                     self.phase = .cancelled
                 case .failure(let error):
                     self.logLines.append("Failed: \(error.localizedDescription)")
-                    self.phase = .failed(Self.failure(for: error, destination: request.destination, inPlace: request.mode == .inPlace))
+                    self.phase = .failed(Self.failure(for: error, destination: request.destination, inPlace: request.mode == .inPlace,
+                                                        forNotProton: request.forNotProton))
                 }
             }
         }

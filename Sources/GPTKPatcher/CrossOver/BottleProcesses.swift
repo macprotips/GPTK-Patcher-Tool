@@ -38,13 +38,14 @@ extension BottleEnv {
         }
     }
 
-    /// The processes running from this app, or nil when that can't be told. Open files count too,
-    /// since Wine programs outlive their wineserver and don't show the app in their path.
+    /// The processes running from this app, or nil when that can't be told. Wine programs count by
+    /// their open files, since they outlive their wineserver and don't show the app in their path.
     static func processesUsingApp(_ app: URL) -> [AppProcess]? {
         guard let processes = listProcesses() else { return nil }
-        let root = app.resolvingSymlinksInPath().standardizedFileURL.path + "/"
+        // As ps and lsof print it, with /private kept.
+        let root = ((try? app.resourceValues(forKeys: [.canonicalPathKey]).canonicalPath) ?? app.resolvingSymlinksInPath().path) + "/"
         var found = processes.filter { $0.path.hasPrefix(root) }
-        let candidates = processes.filter { !$0.path.hasPrefix(root) && mayBeWine($0.path) }
+        let candidates = processes.filter { !$0.path.hasPrefix(root) && isWine($0) }
         if !candidates.isEmpty {
             guard let files = openFiles(of: candidates.map(\.pid)) else { return nil }
             found += candidates.filter { files[$0.pid]?.contains { $0.hasPrefix(root) } == true }
@@ -57,7 +58,7 @@ extension BottleEnv {
 
     /// Ends everything in the bottle. The server stops its programs as CrossOver's own Quit does,
     /// and whatever survives is ended directly. Process ids are looked up afresh.
-    static func quit(_ running: RunningBottle) throws {
+    static func quit(_ running: RunningBottle) {
         if let server = servers().first(where: { $0.prefix == running.prefix }) {
             let environment = ["WINEPREFIX": running.prefix.path]
             if FileManager.default.isExecutableFile(atPath: server.binary) {
@@ -147,10 +148,12 @@ extension BottleEnv {
         return name == "wineserver" || name.hasPrefix("wineserver-")
     }
 
-    /// Wine shows a program under its Windows path or a bare name. Mac programs have a full path.
-    private static func mayBeWine(_ path: String) -> Bool {
-        let command = path.lowercased()
-        return !path.hasPrefix("/") || command.hasSuffix(".exe") || command.contains("wine")
+    /// Wine runs every Windows program in its own loader, whatever name the program shows.
+    private static func isWine(_ process: ListedProcess) -> Bool {
+        var path = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
+        // Unknown once the CrossOver it ran from has been deleted.
+        guard proc_pidpath(process.pid, &path, UInt32(path.count)) > 0 else { return process.path.lowercased().hasSuffix(".exe") }
+        return fileName(String(cString: path)).lowercased().hasPrefix("wine")
     }
 
     private struct Server {
@@ -177,7 +180,7 @@ extension BottleEnv {
     /// A bottle's Windows programs and Wine helpers, told by the files they hold open in the bottle
     /// or in its wineserver's folder.
     private static func clientPIDs(inPrefix prefix: URL) -> [Int32] {
-        let candidates = (listProcesses() ?? []).filter { mayBeWine($0.path) && !isServer($0.path) }.map(\.pid)
+        let candidates = (listProcesses() ?? []).filter { isWine($0) && !isServer($0.path) }.map(\.pid)
         guard !candidates.isEmpty, let files = openFiles(of: candidates) else { return [] }
         let roots = [prefix.path] + (BottleConfigLock.id(of: prefix).map { ["/private/tmp/.wine-\(getuid())/server-" + $0] } ?? [])
         return files.filter { _, paths in

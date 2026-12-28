@@ -31,8 +31,9 @@ struct ComponentRow<Choices: View>: View {
     let detail: String
     var error: String?
     var onDismissError: (() -> Void)?
-    /// Something to know before patching, shown in place of the detail.
+    /// Something to know before patching, shown under the detail. Red when it stops the patch.
     var warning: String?
+    var blocksPatch = false
     var importing = false
     /// A button instead of the menu when the library is empty.
     let hasBuilds: Bool
@@ -40,6 +41,24 @@ struct ComponentRow<Choices: View>: View {
     let onAdd: () -> Void
     /// The whole menu: the builds, then Add and Remove.
     @ViewBuilder let choices: () -> Choices
+
+    private var spoken: String {
+        if let error { return error }
+        if let warning { return detail + ". " + warning }
+        return detail
+    }
+
+    @ViewBuilder private var caption: some View {
+        if let error {
+            CaptionWarning(error, tint: .red).lineLimit(3)
+        } else {
+            Text(detail).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                .lineLimit(2)
+            if let warning {
+                CaptionWarning(warning, tint: blocksPatch ? .red : .orange).lineLimit(3)
+            }
+        }
+    }
 
     var body: some View {
         HStack(spacing: 14) {
@@ -52,14 +71,7 @@ struct ComponentRow<Choices: View>: View {
                             Text(name).font(.body.weight(.medium))
                             if beta { BetaTag() }
                         }
-                        Group {
-                            if let message = error ?? warning {
-                                CaptionWarning(message, tint: error == nil ? .orange : .red)
-                            } else {
-                                Text(detail).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                            }
-                        }
-                        .lineLimit(3)
+                        caption
                     }
                 }
                 .padding(.leading, RowMetrics.padding)
@@ -70,7 +82,7 @@ struct ComponentRow<Choices: View>: View {
             .buttonStyle(.plain)
             .help(error ?? warning ?? "Add a \(name) build")
             .accessibilityLabel("Add a \(name) build")
-            .accessibilityValue(error ?? warning ?? detail)
+            .accessibilityValue(spoken)
             .modifier(PointingHandOnHover(enabled: !engine.isBusy))
 
             if error != nil, let onDismissError {
@@ -131,7 +143,7 @@ struct ToolkitRow: View {
         ComponentRow(engine: engine, name: "Game Porting Toolkit", glyphSymbol: "gamecontroller.fill",
                      choice: engine.selectedToolkit?.displayName, detail: detail,
                      error: error, onDismissError: engine.dismissToolkitError,
-                     warning: engine.compatibilityIssue ?? engine.downgradeNotice,
+                     warning: engine.compatibilityIssue ?? engine.downgradeNotice, blocksPatch: engine.compatibilityIssue != nil,
                      importing: engine.importingImage != nil && error == nil,
                      hasBuilds: !engine.toolkits.isEmpty, addTitle: "Add Toolkit…", onAdd: add) {
             Picker("Toolkit", selection: Binding(get: { engine.selectedToolkit },
@@ -152,7 +164,8 @@ struct ToolkitRow: View {
     private var detail: String {
         if engine.toolkits.isEmpty, engine.installedD3DMetal == nil { return "Drop the toolkit .dmg here" }
         let next = engine.selectedToolkit.map { "D3DMetal " + (D3DMetalInfo.read(inLib: $0.lib).version ?? $0.version) }
-        let note = engine.selectedToolkit?.requiredOS.flatMap { next == engine.installedD3DMetal.map { "D3DMetal \($0)" } ? nil : "macOS \($0)+" }
+        let note = engine.toolkits.isEmpty ? "Drop Apple's toolkit .dmg here"
+            : engine.selectedToolkit?.requiredOS.flatMap { next == engine.installedD3DMetal.map { "D3DMetal \($0)" } ? nil : "macOS \($0)+" }
         return detailLine(now: engine.installedD3DMetal.map { "D3DMetal \($0)" }, next: next, note: note,
                           purpose: "Apple's D3DMetal, for DirectX 11 and 12")
     }
@@ -174,7 +187,8 @@ struct DXMTRow: View {
         ComponentRow(engine: engine, name: "DXMT", beta: true, glyphText: "DX\nMT",
                      choice: engine.selectedDXMT?.displayName,
                      detail: engine.dxmtBuilds.isEmpty && engine.installedDXMT == nil ? "Drop a DXMT release here"
-                         : detailLine(now: engine.installedDXMT, next: engine.selectedDXMT?.version, purpose: "DirectX 10 and 11 on Metal"),
+                         : detailLine(now: engine.installedDXMT, next: engine.selectedDXMT?.version,
+                                      note: engine.dxmtBuilds.isEmpty ? "Drop a DXMT release here" : nil, purpose: "DirectX 10 and 11 on Metal"),
                      error: error, onDismissError: engine.dismissDXMTError,
                      warning: engine.dxmtIssue,
                      importing: engine.importingDXMT != nil,
@@ -218,7 +232,7 @@ struct DXVKRow: View {
         ComponentRow(engine: engine, name: "DXVK", beta: true, glyphText: "DX\nVK",
                      choice: engine.selectedDXVK?.displayName, detail: detail,
                      error: error, onDismissError: engine.dismissDXVKError,
-                     warning: engine.dxvkIssue ?? engine.dxvkPerGameNote ?? dxvkScope,
+                     warning: engine.dxvkIssue ?? engine.dxvkPerGameNote ?? dxvkScope, blocksPatch: engine.dxvkIssue != nil,
                      importing: engine.importingDXVK != nil,
                      hasBuilds: !engine.dxvkBuilds.isEmpty, addTitle: "Add DXVK Release…", onAdd: add) {
             Picker("DXVK", selection: Binding(get: { engine.selectedDXVK },
@@ -238,10 +252,8 @@ struct DXVKRow: View {
 
     private var detail: String {
         if engine.dxvkBuilds.isEmpty, engine.installedDXVK == nil { return "Drop a DXVK release here" }
-        let note: String? = switch engine.selectedDXVK?.runsOnMoltenVK {
-        case false?: "Needs KosmicKrisp"
-        default: nil
-        }
+        let note = engine.dxvkBuilds.isEmpty ? "Drop a DXVK release here"
+            : engine.selectedDXVK?.runsOnMoltenVK == false ? "Needs KosmicKrisp" : nil
         // Forks are shown by name, upstream builds by version alone.
         let next = engine.selectedDXVK.map { $0.displayName.hasPrefix("DXVK ") ? String($0.displayName.dropFirst(5)) : $0.displayName }
         return detailLine(now: engine.installedDXVK, next: next, note: note, purpose: "DirectX 8 to 11 on Vulkan, for games set to DXVK")
@@ -272,7 +284,7 @@ struct VulkanRow: View {
                      choice: engine.selectedMoltenVK.map { "MoltenVK \($0.displayName)" } ?? engine.selectedKosmicKrisp?.displayName,
                      detail: detail,
                      error: error, onDismissError: engine.dismissVulkanError,
-                     warning: engine.vulkanIssue ?? engine.vulkanNote,
+                     warning: engine.vulkanIssue ?? engine.vulkanNote, blocksPatch: engine.vulkanIssue != nil,
                      importing: engine.importingVulkan != nil,
                      hasBuilds: true, addTitle: "Add MoltenVK Build…", onAdd: addEither) {
             Picker("Vulkan driver", selection: selection) {
