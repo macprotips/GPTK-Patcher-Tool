@@ -143,7 +143,7 @@ struct ToolkitRow: View {
         ComponentRow(engine: engine, name: "Game Porting Toolkit", glyphSymbol: "gamecontroller.fill",
                      choice: engine.selectedToolkit?.displayName, detail: detail,
                      error: error, onDismissError: engine.dismissToolkitError,
-                     warning: engine.compatibilityIssue ?? engine.downgradeNotice, blocksPatch: engine.compatibilityIssue != nil,
+                     warning: engine.compatibilityIssue, blocksPatch: true,
                      importing: engine.importingImage != nil && error == nil,
                      hasBuilds: !engine.toolkits.isEmpty, addTitle: "Add Toolkit…", onAdd: add) {
             Picker("Toolkit", selection: Binding(get: { engine.selectedToolkit },
@@ -166,7 +166,7 @@ struct ToolkitRow: View {
         let next = engine.selectedToolkit.map { "D3DMetal " + (D3DMetalInfo.read(inLib: $0.lib).version ?? $0.version) }
         let note = engine.toolkits.isEmpty ? "Drop Apple's toolkit .dmg here"
             : engine.selectedToolkit?.requiredOS.flatMap { next == engine.installedD3DMetal.map { "D3DMetal \($0)" } ? nil : "macOS \($0)+" }
-        return detailLine(now: engine.installedD3DMetal.map { "D3DMetal \($0)" }, next: next, note: note,
+        return detailLine(now: engine.installedD3DMetal.map { "D3DMetal \($0)" }, next: next, note: engine.toolkitIsOlder ? "Older version" : note,
                           purpose: "Apple's D3DMetal, for DirectX 11 and 12")
     }
 
@@ -188,9 +188,8 @@ struct DXMTRow: View {
                      choice: engine.selectedDXMT?.displayName,
                      detail: engine.dxmtBuilds.isEmpty && engine.installedDXMT == nil ? "Drop a DXMT release here"
                          : detailLine(now: engine.installedDXMT, next: engine.selectedDXMT?.version,
-                                      note: engine.dxmtBuilds.isEmpty ? "Drop a DXMT release here" : nil, purpose: "DirectX 10 and 11 on Metal"),
+                                      note: engine.dxmtBuilds.isEmpty ? "Drop a DXMT release here" : engine.dxmtIsOlder ? "Older version" : nil, purpose: "DirectX 10 and 11 on Metal"),
                      error: error, onDismissError: engine.dismissDXMTError,
-                     warning: engine.dxmtIssue,
                      importing: engine.importingDXMT != nil,
                      hasBuilds: !engine.dxmtBuilds.isEmpty, addTitle: "Add DXMT Release…", onAdd: add) {
             Picker("DXMT", selection: Binding(get: { engine.selectedDXMT },

@@ -27,16 +27,16 @@ extension PatchEngine {
         } catch { return error.localizedDescription }
     }
 
-    var downgradeNotice: String? {
-        guard let kit = selectedToolkit, let current = try? crossOver?.gptkDirectory(),
-              let change = D3DMetalSafety.Downgrade(kit.lib, replacing: current) else { return nil }
-        return "Downgrade from GPTK \(change.installed) to \(change.candidate). You'll be asked to confirm."
+    /// The chosen toolkit is older than the one in CrossOver. Patching asks to confirm it.
+    var toolkitIsOlder: Bool {
+        guard let kit = selectedToolkit, let current = try? crossOver?.gptkDirectory() else { return false }
+        return D3DMetalSafety.Downgrade(kit.lib, replacing: current) != nil
     }
 
-    /// CrossOver Preview ships DXMT newer than 0.80, which draws nothing in 32-bit games there.
-    var dxmtIssue: String? {
-        guard let build = selectedDXMT, let stock = stockDXMT, DXMTLibrary.isOlder(build.version, than: stock) else { return nil }
-        return "Older than the DXMT this CrossOver came with. 32-bit games may not work, so choose Unchanged or a newer release."
+    /// The chosen DXMT is older than the one CrossOver came with.
+    var dxmtIsOlder: Bool {
+        guard let build = selectedDXMT, let stock = stockDXMT else { return false }
+        return DXMTLibrary.isOlder(build.version, than: stock)
     }
 
     /// Choosing MoltenVK removes KosmicKrisp, which a DXVK 2.x already in this CrossOver needs.

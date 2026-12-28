@@ -45,7 +45,7 @@ extension StabilityTests {
         XCTAssertEqual(engine.crossOver?.version, "27.0")
         XCTAssertEqual(engine.crossOver?.build, "27.0.41428")
         XCTAssertTrue(engine.isReady)
-        XCTAssertTrue(engine.downgradeNotice?.contains("4.0b4") == true)
+        XCTAssertTrue(engine.toolkitIsOlder)
         engine.clearCrossOver()
         XCTAssertNil(engine.installedD3DMetal)
     }

@@ -310,7 +310,7 @@ extension StabilityTests {
     }
 
     @MainActor
-    func testTheFormWarnsWhenTheChosenToolkitIsOlderThanWhatIsInstalled() throws {
+    func testTheFormSaysWhenTheChosenToolkitIsOlderThanWhatIsInstalled() throws {
         // The fixture CrossOver ships D3DMetal 3.0; the library offers an older 2.0.
         let (app, kit) = try fixture()
         let older = root.appendingPathComponent("older-toolkit")
@@ -318,8 +318,7 @@ extension StabilityTests {
         let engine = PatchEngine(bottles: [])
         engine.setCrossOver(app.url)
         engine.selectToolkit(Toolkit(version: "2.0", lib: older, importedAt: Date(), minimumOS: "14.0", sourceName: nil))
-        let notice = try XCTUnwrap(engine.downgradeNotice)
-        XCTAssertTrue(notice.contains("2.0") && notice.contains("3.0"), notice)
+        XCTAssertTrue(engine.toolkitIsOlder)
         XCTAssertTrue(engine.isReady)
         engine.mode = .copy
         engine.patch()
@@ -333,7 +332,7 @@ extension StabilityTests {
         engine.patch()
         XCTAssertEqual(engine.pendingDowngrade, review)
         engine.selectToolkit(kit)
-        XCTAssertNil(engine.downgradeNotice)
+        XCTAssertFalse(engine.toolkitIsOlder)
         engine.confirmDowngrade(review)
         XCTAssertNil(engine.pendingDowngrade)
         XCTAssertFalse(engine.isRunning)
