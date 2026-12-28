@@ -517,4 +517,32 @@ extension StabilityTests {
         _ = try PatchJob(request: request(try CrossOverBundle(url: patched.url), kit, mode: .inPlace), log: { _ in }).run()
         XCTAssertNil(try XCTUnwrap(PatchReceipt.read(receipt)).kosmicKrispBuild)
     }
+
+    /// CrossOver's own DXVK is 1.10.3 too, and both custom MoltenVK builds are 1.4.2.
+    @MainActor func testOnlyTheBuildThatWasPutInCountsAsInstalled() throws {
+        let (app, _) = try fixture()
+        try addStockDXVK(to: app)
+        func dxvk(_ name: String) -> DXVKBuild { DXVKBuild(name: name, version: "1.10.3", runsOnMoltenVK: true, path: root, importedAt: Date()) }
+        let engine = PatchEngine(bottles: [])
+        engine.setCrossOver(app.url)
+        engine.selectedDXVK = dxvk("dxvk-v1.10.3-async")
+        XCTAssertFalse(engine.dxvkIsInstalled, "nothing was patched yet")
+
+        let standard = try moltenVKBuild(named: "standard", binary: "/usr/bin/true")
+        let patched = try PatchJob(request: request(app, nil, moltenVK: standard), log: { _ in }).run()
+        engine.setCrossOver(patched)
+        engine.selectedMoltenVK = standard
+        XCTAssertTrue(engine.vulkanIsInstalled)
+        engine.selectedMoltenVK = try moltenVKBuild(named: "detroit", binary: "/usr/bin/true")
+        XCTAssertFalse(engine.vulkanIsInstalled)
+
+        let receipt = patched.appendingPathComponent(PatchedAppRegistry.receiptPath)
+        var record = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: receipt)) as? [String: Any])
+        record["dxvkBuild"] = "dxvk-v1.10.3-async"
+        try JSONSerialization.data(withJSONObject: record).write(to: receipt)
+        engine.setCrossOver(patched)
+        XCTAssertTrue(engine.dxvkIsInstalled)
+        engine.selectedDXVK = dxvk("dxvk-macOS-v1.10.3")
+        XCTAssertFalse(engine.dxvkIsInstalled)
+    }
 }

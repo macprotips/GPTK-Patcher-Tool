@@ -51,6 +51,9 @@ final class PatchEngine {
     private(set) var crossOverHasDXVK2 = false
     private(set) var crossOverDXVKNeedsFillModeNonSolid = false
     private(set) var installedKosmicKrispName: String?
+    /// The library builds a patch put in, by name. Nil for what CrossOver came with.
+    private(set) var installedDXVKBuild: String?
+    private(set) var installedMoltenVKBuild: String?
     private(set) var installedKosmicKrispRunsDXVK2: Bool?
 
     // MARK: Libraries
@@ -221,6 +224,8 @@ final class PatchEngine {
         installedDXVK = receipt?.dxvkBuild.flatMap(BuildLibrary.version(in:)) ?? crossOver?.installedDXVKVersion
         crossOverHasKosmicKrisp = crossOver?.hasKosmicKrisp == true
         installedKosmicKrispName = receipt?.kosmicKrispBuild
+        installedDXVKBuild = receipt?.dxvkBuild
+        installedMoltenVKBuild = receipt?.moltenVKBuild
         installedKosmicKrispRunsDXVK2 = receipt?.kosmicKrispRunsDXVK2
         crossOverHasDXVK2 = crossOver?.hasDXVK2 == true
         crossOverDXVKNeedsFillModeNonSolid = crossOver?.dxvkNeedsFillModeNonSolid == true

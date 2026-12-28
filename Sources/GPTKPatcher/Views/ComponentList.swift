@@ -113,13 +113,13 @@ struct ComponentRow<Choices: View>: View {
 }
 
 /// "Current 0.72 → 0.80 · Needs KosmicKrisp", or what the component is for when there is nothing to
-/// compare yet.
-private func detailLine(now: String?, next: String? = nil, note: String? = nil, purpose: String, currentLabel: String = "Current") -> String {
+/// compare yet. `installed` says whether the choice is already in, where the names alone can't.
+private func detailLine(now: String?, next: String? = nil, installed: Bool? = nil, note: String? = nil, purpose: String) -> String {
     var change: String?
     switch (now, next) {
-    case let (now?, next?) where now == next: change = "\(currentLabel) \(now) · Already installed"
-    case let (now?, next?): change = "\(currentLabel) \(now) → \(next)"
-    case let (now?, nil): change = "\(currentLabel) \(now)"
+    case let (now?, next?) where installed ?? (now == next): change = "Current \(now) · Already installed"
+    case let (now?, next?): change = "Current \(now) → \(next)" + (now == next ? " · Different build" : "")
+    case let (now?, nil): change = "Current \(now)"
     case let (nil, next?): change = "Installs \(next)"
     case (nil, nil): change = nil
     }
@@ -221,17 +221,11 @@ struct DXMTRow: View {
 struct DXVKRow: View {
     @Bindable var engine: PatchEngine
 
-    private var dxvkScope: String? {
-        guard let build = engine.selectedDXVK, engine.crossOver?.hasARM64Wine == true,
-              !FileManager.default.isDirectory(build.path.appendingPathComponent("aarch64-windows")) else { return nil }
-        return "In ARM64 bottles, only 32-bit games use DXVK, patched or not."
-    }
-
     var body: some View {
         ComponentRow(engine: engine, name: "DXVK", beta: true, glyphText: "DX\nVK",
                      choice: engine.selectedDXVK?.displayName, detail: detail,
                      error: error, onDismissError: engine.dismissDXVKError,
-                     warning: engine.dxvkIssue ?? engine.dxvkPerGameNote ?? dxvkScope, blocksPatch: engine.dxvkIssue != nil,
+                     warning: engine.dxvkIssue ?? engine.dxvkPerGameNote, blocksPatch: engine.dxvkIssue != nil,
                      importing: engine.importingDXVK != nil,
                      hasBuilds: !engine.dxvkBuilds.isEmpty, addTitle: "Add DXVK Release…", onAdd: add) {
             Picker("DXVK", selection: Binding(get: { engine.selectedDXVK },
@@ -251,11 +245,20 @@ struct DXVKRow: View {
 
     private var detail: String {
         if engine.dxvkBuilds.isEmpty, engine.installedDXVK == nil { return "Drop a DXVK release here" }
-        let note = engine.dxvkBuilds.isEmpty ? "Drop a DXVK release here"
-            : engine.selectedDXVK?.runsOnMoltenVK == false ? "Needs KosmicKrisp" : nil
+        var notes: [String] = []
+        if engine.dxvkBuilds.isEmpty { notes.append("Drop a DXVK release here") }
+        if let build = engine.selectedDXVK {
+            if !build.runsOnMoltenVK { notes.append("Needs KosmicKrisp") }
+            // CrossOver runs 64-bit games on Wine's own graphics there.
+            if engine.crossOver?.hasARM64Wine == true,
+               !FileManager.default.isDirectory(build.path.appendingPathComponent("aarch64-windows")) {
+                notes.append("In ARM64 bottles, for 32-bit games only")
+            }
+        }
         // Forks are shown by name, upstream builds by version alone.
         let next = engine.selectedDXVK.map { $0.displayName.hasPrefix("DXVK ") ? String($0.displayName.dropFirst(5)) : $0.displayName }
-        return detailLine(now: engine.installedDXVK, next: next, note: note, purpose: "DirectX 8 to 11 on Vulkan, for games set to DXVK")
+        return detailLine(now: engine.installedDXVK, next: next, installed: engine.dxvkIsInstalled,
+                          note: notes.isEmpty ? nil : notes.joined(separator: " · "), purpose: "DirectX 8 to 11 on Vulkan, for games set to DXVK")
     }
 
     private var error: String? {
@@ -323,7 +326,7 @@ struct VulkanRow: View {
             note = "For " + games.components(separatedBy: " · ").formatted(.list(type: .and))
         }
         let next = engine.selectedMoltenVK.map { "MoltenVK \($0.version ?? $0.displayName)" } ?? engine.selectedKosmicKrisp?.displayName
-        return detailLine(now: engine.installedVulkan, next: next, note: note, purpose: "The driver for Vulkan games and DXVK")
+        return detailLine(now: engine.installedVulkan, next: next, installed: engine.vulkanIsInstalled, note: note, purpose: "The driver for Vulkan games and DXVK")
     }
 
     private var error: String? {

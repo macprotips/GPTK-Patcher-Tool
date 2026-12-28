@@ -39,6 +39,15 @@ extension PatchEngine {
         return DXMTLibrary.isOlder(build.version, than: stock)
     }
 
+    /// The chosen build is the one already in. Version numbers can't tell, since CrossOver's own
+    /// DXVK and other builds share them.
+    var dxvkIsInstalled: Bool { selectedDXVK.map { $0.name == installedDXVKBuild } == true }
+
+    var vulkanIsInstalled: Bool {
+        if let build = selectedMoltenVK { return !crossOverHasKosmicKrisp && build.name == installedMoltenVKBuild }
+        return selectedKosmicKrisp.map { crossOverHasKosmicKrisp && $0.name == installedKosmicKrispName } == true
+    }
+
     /// Choosing MoltenVK removes KosmicKrisp, which a DXVK 2.x already in this CrossOver needs.
     var vulkanIssue: String? {
         if let build = selectedKosmicKrisp, let issue = crossOver?.kosmicKrispIssue(build) { return issue }
