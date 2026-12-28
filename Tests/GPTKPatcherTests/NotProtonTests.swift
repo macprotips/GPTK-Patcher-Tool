@@ -3,30 +3,35 @@ import XCTest
 
 /// NotProton, its copies of CrossOver, and Steam launch options.
 extension StabilityTests {
-    /// A stand-in CrossOver with what NotProton looks at: the name and the Wine loader.
+    /// A stand-in CrossOver with what NotProton looks at: the name, Info.plist and the Wine loader.
     private func makeNotProtonCandidate(_ name: String, loader: String, in root: URL) throws -> URL {
         let app = root.appendingPathComponent("\(name).app")
         let unix = app.appendingPathComponent("Contents/SharedSupport/CrossOver/lib/wine/x86_64-unix")
         try FileManager.default.createDirectory(at: unix, withIntermediateDirectories: true)
         try Data(loader.utf8).write(to: unix.appendingPathComponent("wine"))
+        try plist(["CFBundleIdentifier": "com.codeweavers.CrossOver"], at: app.appendingPathComponent("Contents/Info.plist"))
         return app.resolvingSymlinksInPath()
     }
 
-    func testNotProtonIsRecognisedByItsSupportFolder() throws {
-        let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("notproton-check-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: root) }
-        let support = root.appendingPathComponent("Library/Application Support/notproton")
+    /// The Wine files can outlive the app they were in.
+    func testAHalfDeletedCrossOverIsNotTakenForNotProtons() throws {
+        let runners = root.appendingPathComponent("runners")
+        _ = try write("build-26.3", "runners/crossover-26.3.0.39832/CrossOver/lib/wine/x86_64-unix/wine")
+        let broken = try makeNotProtonCandidate("CrossOver (GPTK 4.0b2)", loader: "build-26.3", in: root)
+        XCTAssertEqual(NotProton.linkedApps(in: [root], manual: [broken], runners: runners), [broken])
+        try fm.removeItem(at: broken.appendingPathComponent("Contents/Info.plist"))
+        XCTAssertEqual(NotProton.linkedApps(in: [root], manual: [broken], runners: runners), [])
+    }
 
-        XCTAssertFalse(NotProton.hasSupportFolder(at: support), "nothing is installed yet")
-
-        try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
-        XCTAssertTrue(NotProton.hasSupportFolder(at: support), "the support folder is the signal")
-
-        // A file of that name is not an installation.
-        try FileManager.default.removeItem(at: support)
-        XCTAssertTrue(FileManager.default.createFile(atPath: support.path, contents: Data()))
-        XCTAssertFalse(NotProton.hasSupportFolder(at: support), "a file is not an installation")
+    @MainActor func testTheRowSaysWhichCrossOverIsMissing() throws {
+        let runners = root.appendingPathComponent("runners")
+        XCTAssertEqual(NotProton.linkedVersions(in: runners), [])
+        XCTAssertEqual(PatchEngine.missingCrossOver(versions: []).title, "NotProton isn't set up yet")
+        for name in ["crossover-26.3.0.39832", "crossover-27.0.0.41073", "crossover-27.0.0.41073-fex"] {
+            try fm.createDirectory(at: runners.appendingPathComponent(name), withIntermediateDirectories: true)
+        }
+        XCTAssertEqual(NotProton.linkedVersions(in: runners), ["26.3", "27.0"])
+        XCTAssertEqual(PatchEngine.missingCrossOver(versions: ["26.3"]).title, "CrossOver 26.3 can't be found")
     }
 
     /// A runner with a `+` in its name is a copy of another.

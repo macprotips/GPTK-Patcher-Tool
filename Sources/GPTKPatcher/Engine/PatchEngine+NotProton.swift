@@ -28,6 +28,16 @@ extension PatchEngine {
         refreshNotProton()
     }
 
+    /// Why there is no CrossOver to patch for NotProton, and what to do.
+    static func missingCrossOver(versions: [String]) -> (title: String, detail: String) {
+        guard !versions.isEmpty else {
+            return ("NotProton isn't set up yet", "Open NotProton and set up a version of CrossOver, then come back here.")
+        }
+        let names = "CrossOver " + versions.formatted(.list(type: .and))
+        return ("\(names) can't be found", "NotProton was set up with \(versions.count == 1 ? "it" : "them"). "
+                + "Put \(versions.count == 1 ? "it" : "one") back in Applications, or set up another version in NotProton.")
+    }
+
     func isNotProtons(_ app: URL) -> Bool {
         let path = app.resolvingSymlinksInPath().path
         return notProtonCrossOvers.contains { $0.path == path }

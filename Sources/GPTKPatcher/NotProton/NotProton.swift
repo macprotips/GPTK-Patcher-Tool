@@ -9,12 +9,8 @@ enum NotProton {
             .appendingPathComponent("Library/Application Support/notproton")
     }
 
-    static func hasSupportFolder(at directory: URL = supportDirectory) -> Bool {
-        FileManager.default.isDirectory(directory)
-    }
-
-    /// The app itself, or the folder it makes the first time it runs.
-    static var isInstalled: Bool { appURL != nil || hasSupportFolder() }
+    /// Its support folder doesn't count, since that stays behind when the app is deleted.
+    static var isInstalled: Bool { appURL != nil }
 
     static let bundleIdentifier = "com.notproton.NotProton"
     private static let locatedKey = "notProtonAppPath"
@@ -34,7 +30,8 @@ enum NotProton {
     }
 
     static var appURL: URL? {
-        locatedApp ?? NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleIdentifier)
+        locatedApp ?? NSWorkspace.shared.urlsForApplications(withBundleIdentifier: bundleIdentifier)
+            .first { !$0.pathComponents.contains(".Trash") }
     }
 
     /// Where NotProton looks for CrossOver without being told.
@@ -62,7 +59,13 @@ enum NotProton {
             .map { URL(fileURLWithPath: $0) }
     }
 
-    /// Every CrossOver NotProton lists, in its order: added by hand, then Preview, then by name. It
+    /// A CrossOver with its Wine files. A half-deleted one can still have those but no Info.plist.
+    private static func isUsable(_ app: URL) -> Bool {
+        FileManager.default.isDirectory(app.appendingPathComponent(sharedSupport + "/lib/wine"))
+            && FileManager.default.fileExists(atPath: app.appendingPathComponent("Contents/Info.plist").path)
+    }
+
+    /// Every CrossOver NotProton can use, in its order: added by hand, then Preview, then by name. It
     /// uses the first of each build.
     static func discovered(in roots: [URL] = searchRoots, manual: [URL] = manualCrossOvers) -> [URL] {
         let fm = FileManager.default
@@ -71,11 +74,11 @@ enum NotProton {
             let entries = (try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
             for entry in entries where entry.pathExtension == "app"
                 && entry.deletingPathExtension().lastPathComponent.hasPrefix("CrossOver")
-                && fm.isDirectory(entry.appendingPathComponent(sharedSupport + "/lib/wine")) {
+                && isUsable(entry) {
                 found.append(entry.resolvingSymlinksInPath())
             }
         }
-        let byHand = Set(manual.filter { fm.isDirectory($0.appendingPathComponent(sharedSupport + "/lib/wine")) }
+        let byHand = Set(manual.filter(isUsable)
             .map { $0.resolvingSymlinksInPath() }).subtracting(found)
         found += byHand
         func name(_ url: URL) -> String { url.deletingPathExtension().lastPathComponent }
@@ -100,6 +103,11 @@ enum NotProton {
             guard name.hasPrefix("crossover-"), !name.contains("+") else { return nil }
             return String(name.dropFirst("crossover-".count))
         }.sorted()
+    }
+
+    /// The CrossOver versions NotProton was set up with, such as `26.3`.
+    static func linkedVersions(in directory: URL = runnersDirectory) -> [String] {
+        Set(linkedBuilds(in: directory).map { $0.split(separator: ".").prefix(2).joined(separator: ".") }).sorted()
     }
 
     /// NotProton's copies of this CrossOver, matched by the loader as it was before NotProton

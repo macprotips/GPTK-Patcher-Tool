@@ -20,6 +20,11 @@ extension PatchEngine {
             else { refreshAppManagement() }
             return
         }
+        // Deleted since. The first screen says it isn't on this Mac.
+        if !notProtonInstalled, phase == .idle || phase == .cancelled {
+            destination = nil
+            return
+        }
         refreshNotProton()
         if let url = crossOverURL, isNotProtons(url) {
             refreshIfChanged(url)

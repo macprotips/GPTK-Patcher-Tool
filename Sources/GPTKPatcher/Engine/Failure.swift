@@ -17,7 +17,7 @@ extension PatchEngine {
         case PatchError.firstLaunchRequired:
             return "Open CrossOver once first."
         case PatchError.notCrossOver:
-            return "This doesn't appear to be a supported CrossOver installation."
+            return "This isn't a working copy of CrossOver. Choose another one, or download CrossOver again."
         case PatchError.unsupportedLayout:
             return "This CrossOver version doesn't include D3DMetal, so there's nothing to patch."
         case PatchError.notGPTK:

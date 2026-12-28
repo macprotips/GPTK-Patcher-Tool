@@ -152,7 +152,8 @@ struct CrossOverSection: View {
             FormRow {
                 HStack(spacing: RowMetrics.iconGap) {
                     rowIcon("exclamationmark.circle")
-                    RowText(title: "No CrossOver set up", detail: "Set up a version of CrossOver in NotProton first.")
+                    let missing = PatchEngine.missingCrossOver(versions: NotProton.linkedVersions())
+                    RowText(title: missing.title, detail: missing.detail)
                 }
             } trailing: {
                 if let notProton = NotProton.appURL {
