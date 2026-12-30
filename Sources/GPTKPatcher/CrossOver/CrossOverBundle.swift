@@ -112,15 +112,30 @@ struct CrossOverBundle: Sendable {
         throw PatchError.stillRunning("Quit \(name) and any games or bottles it opened, then try again.\(list)")
     }
 
-    /// Ends everything running from this CrossOver: each bottle the way CrossOver's own Quit does,
-    /// then CrossOver itself, then any program still holding files inside it. Blocks.
-    func quitEverything() {
-        for bottle in BottleEnv.runningBottles(startedFrom: url) { BottleEnv.quit(bottle) }
-        let apps = runningInstances()
-        apps.forEach { $0.terminate() }
-        let deadline = Date().addingTimeInterval(5)
-        while Date() < deadline, apps.contains(where: { BottleEnv.isAlive($0.processIdentifier) }) { Thread.sleep(forTimeInterval: 0.25) }
-        BottleEnv.end(apps.map(\.processIdentifier).filter(BottleEnv.isAlive) + (BottleEnv.processesUsingApp(url) ?? []).map(\.pid))
+    /// Capture clients before their server exits. Steam can start new helpers while closing.
+    func quitEverything() throws {
+        var session = BottleEnv.Session()
+        var quiet = false
+        for pass in 0...5 {
+            guard let running = BottleEnv.processesUsingApp(url, session: &session) else {
+                throw PatchError.io("Couldn't check which Wine processes belong to \(url.lastPathComponent). Close its games and try again.")
+            }
+            let apps = runningInstances()
+            if running.isEmpty && apps.isEmpty {
+                if quiet { return }
+                quiet = true
+            } else {
+                quiet = false
+                let targets = Set(running.compactMap(\.identity))
+                if targets.isEmpty || pass >= 4 { try explainRunning(running) }
+                for app in apps where targets.contains(where: { $0.pid == app.processIdentifier && $0.current }) {
+                    app.terminate()
+                }
+                if !apps.isEmpty { Thread.sleep(forTimeInterval: 1) }
+                BottleEnv.end(targets)
+            }
+            Thread.sleep(forTimeInterval: 0.3)
+        }
     }
 
     /// Checked when it is chosen and again just before patching.

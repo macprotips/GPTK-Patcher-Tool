@@ -217,11 +217,78 @@ extension StabilityTests {
         stubborn.executableURL = URL(fileURLWithPath: "/usr/bin/perl"); stubborn.arguments = ["-e", #"$SIG{TERM} = "IGNORE"; sleep 60"#]
         try polite.run(); try stubborn.run()
         Thread.sleep(forTimeInterval: 0.5) // let them start
-        BottleEnv.end([polite.processIdentifier, stubborn.processIdentifier])
+        BottleEnv.end([try XCTUnwrap(BottleEnv.Identity(polite.processIdentifier)),
+                       try XCTUnwrap(BottleEnv.Identity(stubborn.processIdentifier))])
         polite.waitUntilExit(); stubborn.waitUntilExit()
         XCTAssertEqual(polite.terminationReason, .uncaughtSignal)
         XCTAssertEqual(polite.terminationStatus, SIGTERM)
         XCTAssertEqual(stubborn.terminationStatus, SIGKILL)
+    }
+
+    func testQuitAllClosesBothWindowsSteamSessionsAndRestartedHelper() throws {
+        let (app, _) = try fixture()
+        let source = try write(#"""
+        #include <signal.h>
+        #include <unistd.h>
+        static volatile sig_atomic_t closing;
+        static void closeSteam(int sig) { closing = 1; }
+        int main(int argc, char **argv) {
+            alarm(30);
+            if (argc == 3) {
+                signal(SIGTERM, closeSteam);
+                while (!closing) usleep(10000);
+                execl(argv[2], argv[2], "steamwebhelper.exe", NULL);
+                return 1;
+            }
+            signal(SIGTERM, SIG_IGN);
+            for (;;) pause();
+        }
+        """#, "steam.c")
+        let loader = root.appendingPathComponent("wineloader")
+        let helper = root.appendingPathComponent("wine64-preloader")
+        let server = app.sharedSupport.appendingPathComponent("wineserver-arm64")
+        let native = root.appendingPathComponent("Steam")
+        let temporary = root.appendingPathComponent("winetemp-1-2-3-0/steamwebhelper.exe")
+        let library = try write("", "CrossOver.app/Contents/SharedSupport/CrossOver/lib/wine/x86_64-unix/ntdll.so")
+        try fm.createDirectory(at: temporary.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try fm.createSymbolicLink(at: temporary.deletingLastPathComponent().appendingPathComponent("ntdll.so"),
+                                  withDestinationURL: library)
+        try Shell.check("/usr/bin/xcrun", ["clang", "-o", loader.path, source.path])
+        for url in [helper, server, native, temporary] { try fm.copyItem(at: loader, to: url) }
+        let prefix = try write("", "Second bottle/cxbottle.conf").deletingLastPathComponent()
+        var children: [Process] = []
+        defer {
+            for child in children where child.isRunning { kill(child.processIdentifier, SIGKILL) }
+        }
+        func start(_ url: URL, _ env: [String: String], restart: Bool = false, readConfig: Bool = false) throws -> Process {
+            let child = Process()
+            child.executableURL = url
+            child.arguments = ["Steam.exe"] + (restart ? [helper.path] : [])
+            child.environment = env
+            if readConfig { child.standardInput = try FileHandle(forReadingFrom: app.globalConfig) }
+            try child.run()
+            children.append(child)
+            return child
+        }
+        let selected = ["CX_ROOT": app.sharedSupport.path]
+        let bottle = ["WINEPREFIX": prefix.path]
+        let first = try start(loader, selected)
+        let second = try start(loader, bottle, restart: true)
+        let webHelper = try start(temporary, [:])
+        let wineServer = try start(server, bottle)
+        let other = try start(loader, ["CX_ROOT": root.appendingPathComponent("Other.app").path], readConfig: true)
+        let macSteam = try start(native, selected, readConfig: true)
+        Thread.sleep(forTimeInterval: 0.3)
+        let targets = [first, second, wineServer, webHelper]
+        XCTAssertEqual(Set(try XCTUnwrap(BottleEnv.processesUsingApp(app.url)).map(\.pid)),
+                       Set(targets.map(\.processIdentifier)))
+        try app.quitEverything()
+        for child in targets {
+            XCTAssertFalse(child.isRunning)
+            if !child.isRunning { XCTAssertEqual(child.terminationStatus, SIGKILL) }
+        }
+        XCTAssertTrue(other.isRunning)
+        XCTAssertTrue(macSteam.isRunning)
     }
 
     func testOnlyBrokenWineLoaderFoldersAreRemoved() throws {

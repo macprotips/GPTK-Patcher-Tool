@@ -488,10 +488,10 @@ struct ContentView: View {
                     Button("Quit All and Patch") { confirmQuit = true }
                         .keyboardShortcut(.defaultAction)
                         .buttonStyle(.borderedProminent)
-                        .confirmationDialog("Quit CrossOver and everything running from it?", isPresented: $confirmQuit) {
+                        .confirmationDialog("Quit \(engine.crossOver?.url.lastPathComponent ?? "CrossOver") and its Wine processes?", isPresented: $confirmQuit, titleVisibility: .visible) {
                             Button("Quit All and Patch", role: .destructive, action: engine.quitCrossOverAndPatch)
                         } message: {
-                            Text("Unsaved progress in open games is lost.")
+                            Text("Windows Steam and games running from this copy will close. Programs that stay open will be forced to quit. Unsaved progress will be lost.")
                         }
                 }
             }

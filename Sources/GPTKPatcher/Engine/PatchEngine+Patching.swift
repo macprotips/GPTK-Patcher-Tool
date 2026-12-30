@@ -28,12 +28,19 @@ extension PatchEngine {
 
     /// Quits CrossOver and everything running from it, then patches again.
     func quitCrossOverAndPatch() {
-        guard let crossOver, !isQuittingCrossOver else { return }
+        guard let crossOver, mode == .inPlace, !isBusy, !isQuittingCrossOver else { return }
         isQuittingCrossOver = true
         Task.detached(priority: .userInitiated) {
-            crossOver.quitEverything()
+            let outcome = Result { try crossOver.quitEverything() }
             await MainActor.run {
                 self.isQuittingCrossOver = false
+                guard self.crossOver?.url == crossOver.url else { return }
+                if case .failure(let error) = outcome {
+                    self.logLines.append(error.localizedDescription)
+                    self.phase = .failed(Failure(title: "Couldn't finish quitting CrossOver",
+                                                 message: error.localizedDescription, canQuit: true))
+                    return
+                }
                 self.retry()
             }
         }
