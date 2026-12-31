@@ -141,7 +141,6 @@ extension StabilityTests {
         let compatible = height()
         XCTAssertTrue(engine.isReady)
         XCTAssertNil(engine.graphicsBlocker)
-        XCTAssertNotNil(engine.nextStep)
         engine.selectDXVK(dxvk)
         XCTAssertFalse(engine.isReady)
         let conflict = try XCTUnwrap(engine.graphicsBlocker)
@@ -172,18 +171,26 @@ extension StabilityTests {
     }
 
     @MainActor
-    func testPreviewDoesNotRecommendDXMT080For32BitGames() throws {
+    func testSuccessOnlyAddsInstructionsWhenAGameNeedsSetup() throws {
         let (app, _) = try fixture()
-        let info = app.url.appendingPathComponent("Contents/Info.plist")
-        try plist(["CFBundleIdentifier": "com.codeweavers.CrossOver", "CFBundleName": "CrossOver Preview"], at: info)
+        try fm.createDirectory(at: app.sharedSupport.appendingPathComponent("lib/wine/aarch64-unix"), withIntermediateDirectories: true)
         let engine = PatchEngine(bottles: [])
+        engine.destination = .crossOver
         engine.crossOver = try CrossOverBundle(url: app.url)
-        engine.selectMoltenVK(try moltenVKBuild())
+        engine.phase = .done(app.url)
+        func height() -> CGFloat {
+            NSHostingView(rootView: ContentView(engine: engine, loadsData: false)).fittingSize.height
+        }
+        let baseline = height()
         engine.selectDXMT(try dxmtBuild("0.80"))
-        XCTAssertNil(engine.graphicsBlocker)
-        XCTAssertTrue(try XCTUnwrap(engine.nextStep).contains("0.81"))
-        engine.selectDXMT(try dxmtBuild("0.81"))
-        XCTAssertFalse(try XCTUnwrap(engine.nextStep).contains("0.81"))
+        engine.selectMoltenVK(try moltenVKBuild())
+        XCTAssertEqual(height(), baseline, accuracy: 1)
+        engine.selectDXVK(DXVKBuild(name: "dxvk-v1.10.3", version: "1.10.3", runsOnMoltenVK: true, path: root, importedAt: Date()))
+        XCTAssertEqual(height(), baseline, accuracy: 1)
+        engine.selectMoltenVK(try moltenVKBuild(named: "doometernal", binary: "/usr/bin/true"))
+        XCTAssertEqual(height(), baseline, accuracy: 1)
+        engine.selectMoltenVK(try moltenVKBuild(named: "standard", binary: "/usr/bin/true"))
+        XCTAssertGreaterThan(height(), baseline, "Keep the Doom launch option and copy button")
     }
 
     @MainActor
@@ -338,23 +345,9 @@ extension StabilityTests {
     }
 
     @MainActor
-    func testTheWindowSaysWhatIsLeftToDoAndWhatItCannotUse() throws {
-        let (app, _) = try fixture()
+    func testTheWindowReportsUnusableFilesAndIgnoresPastedText() throws {
         let engine = PatchEngine(bottles: [])
         engine.destination = .crossOver
-        engine.crossOver = try CrossOverBundle(url: app.url)
-        XCTAssertNil(engine.nextStep)
-        engine.selectedDXVK = DXVKBuild(name: "dxvk-sarek-1.14.1", version: "1.14.1", runsOnMoltenVK: true, path: root, importedAt: Date())
-        XCTAssertTrue(try XCTUnwrap(engine.nextStep).hasPrefix("To use DXVK, choose it in the bottle's Graphics settings"))
-
-        let engineARM = PatchEngine(bottles: [])
-        engineARM.selectedMoltenVK = try moltenVKBuild()
-        engineARM.crossOver = try CrossOverBundle(url: app.url)
-        XCTAssertFalse(try XCTUnwrap(engineARM.vulkanNote).contains("ARM64"))
-        try fm.createDirectory(at: app.sharedSupport.appendingPathComponent("lib/wine/aarch64-unix"), withIntermediateDirectories: true)
-        engineARM.crossOver = try CrossOverBundle(url: app.url)
-        XCTAssertTrue(try XCTUnwrap(engineARM.nextStep).contains("ARM64"))
-
         let notes = root.appendingPathComponent("notes.txt")
         try Data("x".utf8).write(to: notes)
         XCTAssertEqual(engine.receive([notes]), 0)

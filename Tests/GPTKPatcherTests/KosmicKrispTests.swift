@@ -137,27 +137,19 @@ extension StabilityTests {
     }
 
     @MainActor
-    func testASwappedVulkanDriverSaysWhatItBreaksWithoutBlockingThePatch() throws {
+    func testMoltenVKDoesNotBlockStockOrCustomDXVK1() throws {
         let (app, _) = try fixture()
         try addStockDXVK(to: app)
         let dll = dxvkDir(app.url).appendingPathComponent("x86_64-windows/d3d11.dll")
+        try Data(("cxaddon-1.10.3-1-25-g737aacd\0" + version1).utf8).write(to: dll)
         let engine = PatchEngine(bottles: [])
-        engine.selectedMoltenVK = try moltenVKBuild()
-        for (marker, needsDXVK) in [("cxaddon-1.10.3-1-25-g737aacd\0", true), ("", false)] {
-            try Data((marker + "Failed to create Vulkan 1.1 instance").utf8).write(to: dll)
-            engine.crossOver = try CrossOverBundle(url: app.url)
-            let note = try XCTUnwrap(engine.vulkanNote)
-            XCTAssertTrue(note.contains("DXMT"), note)
-            XCTAssertEqual(note.contains("DXVK"), needsDXVK, note)
-            XCTAssertNil(engine.vulkanIssue)
+        engine.crossOver = try CrossOverBundle(url: app.url)
+        engine.selectMoltenVK(try moltenVKBuild())
+        XCTAssertTrue(engine.isReady)
+        for (name, version) in [("dxvk-v1.10.3-async", "1.10.3"), ("dxvk-sarek-1.14.1", "1.14.1")] {
+            engine.selectDXVK(DXVKBuild(name: name, version: version, runsOnMoltenVK: true, path: root, importedAt: Date()))
+            XCTAssertTrue(engine.isReady, name)
         }
-        for (name, version, needsSarek) in [("dxvk-v1.10.3-async", "1.10.3", true), ("dxvk-sarek-1.14.1", "1.14.1", false)] {
-            engine.selectedDXVK = DXVKBuild(name: name, version: version, runsOnMoltenVK: true, path: root, importedAt: Date())
-            XCTAssertEqual(engine.vulkanNote?.contains("DXVK-Sarek"), needsSarek, name)
-        }
-        engine.selectedDXVK = nil
-        engine.selectedMoltenVK = nil
-        XCTAssertNil(engine.vulkanNote)
     }
 
     func testTheTwoHalvesOfAKosmicKrispReleaseBecomeOneBuild() throws {
@@ -199,9 +191,8 @@ extension StabilityTests {
         XCTAssertEqual(engine.vulkanIssue, "This KosmicKrisp build is for ARM64 bottles only. Add its x86_64 build too.")
         engine.selectedKosmicKrisp = intelOnly
         XCTAssertNil(engine.vulkanIssue)
-        XCTAssertTrue(try XCTUnwrap(engine.vulkanNote).contains("ARM64 bottles stay on MoltenVK"))
         engine.selectedDXVK = DXVKBuild(name: "dxvk-3.2", version: "3.2", runsOnMoltenVK: false, path: root, importedAt: Date())
-        XCTAssertTrue(try XCTUnwrap(engine.vulkanNote).contains("ARM64 bottles can't use this DXVK"))
+        XCTAssertNil(engine.graphicsBlocker, "The Intel driver still supports Intel bottles")
 
         func patch(_ build: KosmicKrispBuild, _ app: CrossOverBundle) throws -> CrossOverBundle {
             var job = request(app, nil, mode: .inPlace)

@@ -403,10 +403,7 @@ struct ContentView: View {
 
             patchedAppBox(url)
 
-            if let nextStep = engine.nextStep {
-                Notice(.info, nextStep).padding(.top, 20)
-            }
-            if let build = engine.selectedMoltenVK?.catalogue {
+            if let build = engine.selectedMoltenVK?.catalogue, engine.forNotProton || build.setup != nil {
                 SetupNote(engine: engine, build: build).padding(.top, 20)
             }
             if engine.forNotProton, engine.selectedKosmicKrisp != nil {

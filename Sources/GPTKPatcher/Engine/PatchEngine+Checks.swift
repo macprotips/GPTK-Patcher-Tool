@@ -93,36 +93,4 @@ extension PatchEngine {
         }
         return nil
     }
-
-    /// Game-specific advice belongs on the success screen.
-    var vulkanNote: String? {
-        guard let crossOver, selectedMoltenVK != nil || selectedKosmicKrisp != nil else { return nil }
-        let preview080 = crossOver.isPreview && (selectedDXMT?.version ?? installedDXMT) == "0.80"
-        var note = preview080 ? "For 32-bit DirectX 10 and 11 games, use DXMT 0.81 or later."
-                              : "If a 32-bit DirectX 10 or 11 game fails on Auto, try DXMT."
-        // ARM64 bottles run 64-bit DXVK games on Wine's own graphics, which need them too.
-        if crossOver.hasARM64Wine {
-            if let build = selectedKosmicKrisp, !build.architectures.contains("arm64") {
-                let needsIt = selectedDXVK.map { !$0.runsOnMoltenVK } ?? crossOverHasDXVK2
-                note += " Add this build's arm64 file too, or ARM64 bottles " + (needsIt ? "can't use this DXVK." : "stay on MoltenVK.")
-            } else {
-                note += " In ARM64 bottles, don't set 64-bit games to DXVK."
-            }
-        }
-        if selectedDXVK == nil, crossOverDXVKNeedsFillModeNonSolid, !crossOverHasDXVK2 {
-            return note + " If DXVK games fail, try DXVK-Sarek."
-        }
-        // Gcenx's 1.10.3 does without them in DirectX 10 and 11 but not in 9.
-        let is1103 = selectedDXVK.map { $0.version == "1.10.3" } ?? (installedDXVK == "1.10.3")
-        return is1103 ? note + " If DirectX 9 games fail with DXVK, try DXVK-Sarek." : note
-    }
-
-    /// What is left to do in CrossOver or NotProton once the chosen builds are in.
-    var nextStep: String? {
-        let layers = [selectedDXMT == nil ? nil : "DXMT", selectedDXVK == nil ? nil : "DXVK"].compactMap { $0 }
-        let use = layers.isEmpty ? nil : "To use \(layers.joined(separator: " or ")), choose it "
-            + (forNotProton ? "for each game in NotProton." : "in the bottle's Graphics settings in CrossOver.")
-        let parts = [use, vulkanNote].compactMap { $0 }
-        return parts.isEmpty ? nil : parts.joined(separator: " ")
-    }
 }
