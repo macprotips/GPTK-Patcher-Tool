@@ -1,93 +1,96 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// What goes into the CrossOver, one row per component.
 struct ComponentList: View {
     @Bindable var engine: PatchEngine
 
     var body: some View {
-        VStack(spacing: 0) {
-            ToolkitRow(engine: engine)
-            Divider().padding(.leading, RowMetrics.textInset)
-            DXMTRow(engine: engine)
-            Divider().padding(.leading, RowMetrics.textInset)
-            DXVKRow(engine: engine)
-            Divider().padding(.leading, RowMetrics.textInset)
-            VulkanRow(engine: engine)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 12) {
+                ToolkitTile(engine: engine)
+                DXMTTile(engine: engine)
+                DXVKTile(engine: engine)
+                VulkanTile(engine: engine)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+
+            // Use the full width for errors and compatibility advice, even on a narrow screen.
+            message("Game Porting Toolkit", engine.toolkitStatus, dismiss: engine.dismissToolkitError,
+                    issue: engine.compatibilityIssue)
+            message("DXMT", engine.dxmtStatus, dismiss: engine.dismissDXMTError)
+            message("DXVK", engine.dxvkStatus, dismiss: engine.dismissDXVKError,
+                    issue: engine.dxvkIssue, note: engine.dxvkPerGameNote)
+            message("Vulkan", engine.vulkanStatus, dismiss: engine.dismissVulkanError,
+                    issue: engine.vulkanIssue, note: engine.vulkanNote)
         }
-        .modifier(BoxChrome())
+    }
+
+    @ViewBuilder private func message(_ layer: String, _ status: DropStatus, dismiss: @escaping () -> Void,
+                                      issue: String? = nil, note: String? = nil) -> some View {
+        if case .failed(let error) = status {
+            HStack(alignment: .firstTextBaseline) {
+                CaptionWarning("\(layer): \(error)", tint: .red).textSelection(.enabled)
+                Spacer(minLength: 8)
+                Button("Dismiss", action: dismiss).controlSize(.small)
+            }
+        } else if let text = issue ?? note {
+            CaptionWarning("\(layer): \(text)", tint: issue == nil ? .orange : .red)
+        }
     }
 }
 
-/// One component: its icon and name, what the patch does to it, and the menu to choose a build.
-struct ComponentRow<Choices: View>: View {
+private struct ComponentTile<Choices: View>: View {
     @Bindable var engine: PatchEngine
     let name: String
     var beta = false
     var glyphText: String?
     var glyphSymbol: String?
-    /// The build this patch installs, or nil to leave the component alone.
     let choice: String?
     let detail: String
-    var error: String?
-    var onDismissError: (() -> Void)?
-    /// Something to know before patching, shown under the detail. Red when it stops the patch.
-    var warning: String?
-    var blocksPatch = false
+    let status: DropStatus
     var importing = false
-    /// A button instead of the menu when the library is empty.
     let hasBuilds: Bool
     let addTitle: String
     let onAdd: () -> Void
-    /// The whole menu: the builds, then Add and Remove.
     @ViewBuilder let choices: () -> Choices
 
-    private var spoken: String {
-        if let error { return error }
-        if let warning { return detail + ". " + warning }
-        return detail
-    }
-
-    @ViewBuilder private var caption: some View {
-        if let error {
-            CaptionWarning(error, tint: .red).lineLimit(3)
-        } else {
-            Text(detail).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                .lineLimit(2)
-            if let warning {
-                CaptionWarning(warning, tint: blocksPatch ? .red : .orange).lineLimit(3)
-            }
-        }
+    private var failed: Bool {
+        if case .failed = status { return true }
+        return false
     }
 
     var body: some View {
-        HStack(spacing: 14) {
-            // Everything but the menu opens the file picker, as Add does.
-            Button(action: { if !engine.isBusy { onAdd() } }) {
-                HStack(spacing: RowMetrics.iconGap) {
-                    TileGlyph(text: glyphText, symbol: glyphSymbol, active: choice != nil, size: RowMetrics.iconSize)
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack(spacing: 6) {
-                            Text(name).font(.body.weight(.medium))
-                            if beta { BetaTag() }
-                        }
-                        caption
+        VStack(spacing: 0) {
+            Button(action: onAdd) {
+                VStack(spacing: 0) {
+                    TileGlyph(text: glyphText, symbol: glyphSymbol, active: choice != nil, size: 38)
+                        .padding(.bottom, 10)
+                    HStack(spacing: 5) {
+                        Text(name)
+                            .font(.system(size: 12, weight: .semibold))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.9)
+                            .layoutPriority(1)
+                        if beta { BetaTag() }
                     }
+                    .frame(height: 16)
+                    Text(detail)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(minHeight: 15)
+                        .padding(.top, 3)
                 }
-                .padding(.leading, RowMetrics.padding)
-                .padding(.vertical, 10)
-                .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+                .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help(error ?? warning ?? "Add a \(name) build")
+            .help("Add a \(name) build")
             .accessibilityLabel("Add a \(name) build")
-            .accessibilityValue(spoken)
+            .accessibilityValue(detail)
             .modifier(PointingHandOnHover(enabled: !engine.isBusy))
 
-            if error != nil, let onDismissError {
-                Button("Dismiss", action: onDismissError)
-            }
             Group {
                 if importing {
                     ProgressView().controlSize(.small).accessibilityLabel("Adding to the library")
@@ -95,16 +98,33 @@ struct ComponentRow<Choices: View>: View {
                     Menu {
                         choices()
                     } label: {
-                        Text(choice?.shortened() ?? "Unchanged")
+                        Text(choice?.shortened(to: 15) ?? "Unchanged").lineLimit(1).truncationMode(.middle)
                     }
                     .help(choice ?? "Choose a \(name) build, or add one")
+                    .accessibilityLabel(name)
+                    .accessibilityValue(choice ?? "Unchanged")
                 } else {
-                    Button(addTitle, action: onAdd)
+                    Button("Add…", action: onAdd)
+                        .help(addTitle)
+                        .accessibilityLabel(addTitle)
                 }
             }
-            .fixedSize()
-            .disabled(engine.isBusy)
-            .padding(.trailing, RowMetrics.padding)
+            .controlSize(.regular)
+            .frame(minWidth: 0, maxWidth: .infinity, minHeight: 21)
+            .padding(.top, 13)
+        }
+        .disabled(engine.isBusy)
+        .padding(.horizontal, 9)
+        .padding(.top, 16)
+        .padding(.bottom, 13)
+        .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
+        .modifier(BoxChrome(isError: failed, cornerRadius: 12))
+        .overlay {
+            if choice != nil && !failed {
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(Color.accentColor.opacity(0.82), lineWidth: 1.5)
+                    .allowsHitTesting(false)
+            }
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(name)
@@ -112,19 +132,18 @@ struct ComponentRow<Choices: View>: View {
     }
 }
 
-/// "Current 0.72 → 0.80 · Needs KosmicKrisp", or what the component is for when there is nothing to
-/// compare yet. `installed` says whether the choice is already in, where the names alone can't.
+/// The menu shows the choice. The caption keeps the current version and any important differences.
 private func detailLine(now: String?, next: String? = nil, installed: Bool? = nil, note: String? = nil, purpose: String) -> String {
-    var change: String?
-    switch (now, next) {
-    case let (now?, next?) where installed ?? (now == next): change = "Current \(now) · Already installed"
-    case let (now?, next?): change = "Current \(now) → \(next)" + (now == next ? " · Different build" : "")
-    case let (now?, nil): change = "Current \(now)"
-    case let (nil, next?): change = "Installs \(next)"
-    case (nil, nil): change = nil
+    var lines: [String] = []
+    if let now {
+        lines.append("Current \(now)")
+        if let next {
+            if installed ?? (now == next) { lines.append("Already installed") }
+            else if now == next { lines.append("Different build") }
+        }
     }
-    let parts = [change, note].compactMap { $0 }
-    return parts.isEmpty ? purpose : parts.joined(separator: " · ")
+    if let note { lines.append(note) }
+    return lines.isEmpty ? purpose : lines.joined(separator: "\n")
 }
 
 private func openPanel(_ message: String, types: [UTType] = [], folders: Bool = false) -> URL? {
@@ -136,15 +155,14 @@ private func openPanel(_ message: String, types: [UTType] = [], folders: Bool = 
     return panel.runModal() == .OK ? panel.url : nil
 }
 
-struct ToolkitRow: View {
+private struct ToolkitTile: View {
     @Bindable var engine: PatchEngine
 
     var body: some View {
-        ComponentRow(engine: engine, name: "Game Porting Toolkit", glyphSymbol: "gamecontroller.fill",
+        ComponentTile(engine: engine, name: "Game Porting Toolkit", glyphSymbol: "gamecontroller.fill",
                      choice: engine.selectedToolkit?.displayName, detail: detail,
-                     error: error, onDismissError: engine.dismissToolkitError,
-                     warning: engine.compatibilityIssue, blocksPatch: true,
-                     importing: engine.importingImage != nil && error == nil,
+                     status: engine.toolkitStatus,
+                     importing: engine.importingImage != nil,
                      hasBuilds: !engine.toolkits.isEmpty, addTitle: "Add Toolkit…", onAdd: add) {
             Picker("Toolkit", selection: Binding(get: { engine.selectedToolkit },
                                                  set: { if let t = $0 { engine.selectToolkit(t) } else { engine.clearToolkit() } })) {
@@ -164,15 +182,16 @@ struct ToolkitRow: View {
     private var detail: String {
         if engine.toolkits.isEmpty, engine.installedD3DMetal == nil { return "Drop the toolkit .dmg here" }
         let next = engine.selectedToolkit.map { "D3DMetal " + (D3DMetalInfo.read(inLib: $0.lib).version ?? $0.version) }
-        let note = engine.toolkits.isEmpty ? "Drop Apple's toolkit .dmg here"
-            : engine.selectedToolkit?.requiredOS.flatMap { next == engine.installedD3DMetal.map { "D3DMetal \($0)" } ? nil : "macOS \($0)+" }
-        return detailLine(now: engine.installedD3DMetal.map { "D3DMetal \($0)" }, next: next, note: engine.toolkitIsOlder ? "Older version" : note,
+        let current = engine.installedD3DMetal.map { "D3DMetal \($0)" }
+        var notes: [String] = []
+        if engine.toolkits.isEmpty { notes.append("Drop Apple's toolkit .dmg here") }
+        if let kit = engine.selectedToolkit, let next, next != current {
+            if next != "D3DMetal \(kit.version)" { notes.append("Installs \(next)") }
+            if engine.toolkitIsOlder { notes.append("Older version") }
+            else if let os = kit.requiredOS { notes.append("macOS \(os)+") }
+        }
+        return detailLine(now: current, next: next, note: notes.isEmpty ? nil : notes.joined(separator: "\n"),
                           purpose: "Apple's D3DMetal, for DirectX 11 and 12")
-    }
-
-    private var error: String? {
-        if case .failed(let text) = engine.toolkitStatus { return text }
-        return nil
     }
 
     private func add() {
@@ -180,16 +199,16 @@ struct ToolkitRow: View {
     }
 }
 
-struct DXMTRow: View {
+private struct DXMTTile: View {
     @Bindable var engine: PatchEngine
 
     var body: some View {
-        ComponentRow(engine: engine, name: "DXMT", beta: true, glyphText: "DX\nMT",
+        ComponentTile(engine: engine, name: "DXMT", beta: true, glyphText: "DX\nMT",
                      choice: engine.selectedDXMT?.displayName,
                      detail: engine.dxmtBuilds.isEmpty && engine.installedDXMT == nil ? "Drop a DXMT release here"
                          : detailLine(now: engine.installedDXMT, next: engine.selectedDXMT?.version,
                                       note: engine.dxmtBuilds.isEmpty ? "Drop a DXMT release here" : engine.dxmtIsOlder ? "Older version" : nil, purpose: "DirectX 10 and 11 on Metal"),
-                     error: error, onDismissError: engine.dismissDXMTError,
+                     status: engine.dxmtStatus,
                      importing: engine.importingDXMT != nil,
                      hasBuilds: !engine.dxmtBuilds.isEmpty, addTitle: "Add DXMT Release…", onAdd: add) {
             Picker("DXMT", selection: Binding(get: { engine.selectedDXMT },
@@ -207,25 +226,19 @@ struct DXMTRow: View {
         }
     }
 
-    private var error: String? {
-        if case .failed(let text) = engine.dxmtStatus { return text }
-        return nil
-    }
-
     private func add() {
         guard let url = openPanel("Choose a DXMT release archive") else { return }
         if !engine.route(url) { engine.dxmtStatus = .failed("Not a DXMT release archive.") }
     }
 }
 
-struct DXVKRow: View {
+private struct DXVKTile: View {
     @Bindable var engine: PatchEngine
 
     var body: some View {
-        ComponentRow(engine: engine, name: "DXVK", beta: true, glyphText: "DX\nVK",
+        ComponentTile(engine: engine, name: "DXVK", beta: true, glyphText: "DX\nVK",
                      choice: engine.selectedDXVK?.displayName, detail: detail,
-                     error: error, onDismissError: engine.dismissDXVKError,
-                     warning: engine.dxvkIssue ?? engine.dxvkPerGameNote, blocksPatch: engine.dxvkIssue != nil,
+                     status: engine.dxvkStatus,
                      importing: engine.importingDXVK != nil,
                      hasBuilds: !engine.dxvkBuilds.isEmpty, addTitle: "Add DXVK Release…", onAdd: add) {
             Picker("DXVK", selection: Binding(get: { engine.selectedDXVK },
@@ -261,11 +274,6 @@ struct DXVKRow: View {
                           note: notes.isEmpty ? nil : notes.joined(separator: " · "), purpose: "DirectX 8 to 11 on Vulkan, for games set to DXVK")
     }
 
-    private var error: String? {
-        if case .failed(let text) = engine.dxvkStatus { return text }
-        return nil
-    }
-
     private func add() {
         guard let url = openPanel("Choose a DXVK release archive") else { return }
         if !engine.route(url) { engine.dxvkStatus = .failed("Not a DXVK release archive.") }
@@ -273,7 +281,7 @@ struct DXVKRow: View {
 }
 
 /// MoltenVK and KosmicKrisp in one menu, since a CrossOver uses one Vulkan driver.
-struct VulkanRow: View {
+private struct VulkanTile: View {
     @Bindable var engine: PatchEngine
 
     enum Choice: Hashable {
@@ -282,11 +290,10 @@ struct VulkanRow: View {
     }
 
     var body: some View {
-        ComponentRow(engine: engine, name: "Vulkan", beta: true, glyphText: "VK",
-                     choice: engine.selectedMoltenVK.map { "MoltenVK \($0.displayName)" } ?? engine.selectedKosmicKrisp?.displayName,
+        ComponentTile(engine: engine, name: "Vulkan", beta: true, glyphText: "VK",
+                     choice: engine.selectedMoltenVK?.displayName ?? engine.selectedKosmicKrisp?.displayName,
                      detail: detail,
-                     error: error, onDismissError: engine.dismissVulkanError,
-                     warning: engine.vulkanIssue ?? engine.vulkanNote, blocksPatch: engine.vulkanIssue != nil,
+                     status: engine.vulkanStatus,
                      importing: engine.importingVulkan != nil,
                      hasBuilds: true, addTitle: "Add MoltenVK Build…", onAdd: addEither) {
             Picker("Vulkan driver", selection: selection) {
@@ -318,20 +325,22 @@ struct VulkanRow: View {
     }
 
     private var detail: String {
-        var note: String?
+        var notes: [String] = []
         if let build = engine.selectedKosmicKrisp {
-            note = (engine.forNotProton ? "Turned on per game" : "Every game uses it")
-                + (build.runsDXVK2 == false ? " · Runs Gcenx's DXVK" : "")
-        } else if let games = engine.selectedMoltenVK?.catalogue?.games {
-            note = "For " + games.components(separatedBy: " · ").formatted(.list(type: .and))
+            if let version = KosmicKrispLibrary.version(in: build.name) { notes.append(version) }
+            notes.append(engine.forNotProton ? "Turned on per game" : "Every game uses it")
+            if build.runsDXVK2 == false { notes.append("Runs Gcenx's DXVK") }
+        } else if let build = engine.selectedMoltenVK {
+            if let version = build.version, engine.installedVulkan != "MoltenVK \(version)" {
+                notes.append("Installs MoltenVK \(version)")
+            }
+            if let games = build.catalogue?.games {
+                notes.append("For " + games.components(separatedBy: " · ").formatted(.list(type: .and)))
+            }
         }
         let next = engine.selectedMoltenVK.map { "MoltenVK \($0.version ?? $0.displayName)" } ?? engine.selectedKosmicKrisp?.displayName
-        return detailLine(now: engine.installedVulkan, next: next, installed: engine.vulkanIsInstalled, note: note, purpose: "The driver for Vulkan games and DXVK")
-    }
-
-    private var error: String? {
-        if case .failed(let text) = engine.vulkanStatus { return text }
-        return nil
+        return detailLine(now: engine.installedVulkan, next: next, installed: engine.vulkanIsInstalled,
+                          note: notes.isEmpty ? nil : notes.joined(separator: "\n"), purpose: "The driver for Vulkan games and DXVK")
     }
 
     private var selection: Binding<Choice?> {

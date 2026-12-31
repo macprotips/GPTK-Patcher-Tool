@@ -74,6 +74,32 @@ extension StabilityTests {
     }
 
     @MainActor
+    func testGraphicsTilesFitOneRowAndKeepLongWarningsReadable() throws {
+        let (app, kit) = try fixture()
+        let engine = PatchEngine(bottles: [])
+        engine.setCrossOver(app.url)
+        engine.toolkits = [kit]
+        engine.dxmtBuilds = [try dxmtBuild("0.80")]
+        let dxvk = DXVKBuild(name: "dxvk-gplasync-2.6.1", version: "2.6.1", runsOnMoltenVK: false,
+                             path: root, importedAt: Date())
+        engine.dxvkBuilds = [dxvk]
+        func size() -> CGSize {
+            NSHostingView(rootView: ComponentList(engine: engine).frame(width: 648)).fittingSize
+        }
+        let idle = size()
+        XCTAssertTrue((140...185).contains(idle.height), "Four tiles should fit in one row: \(idle)")
+        engine.selectedDXVK = dxvk
+        engine.selectedMoltenVK = MoltenVKBuild(name: String(repeating: "custom", count: 8), version: "1.4.3",
+                                               path: root, architectures: ["arm64"], importedAt: Date())
+        XCTAssertNotNil(engine.dxvkIssue)
+        let warning = size()
+        XCTAssertGreaterThan(warning.height, idle.height)
+        XCTAssertLessThan(warning.height, 310)
+        engine.toolkitStatus = .failed(String(repeating: "Could not read this toolkit. ", count: 6))
+        XCTAssertGreaterThan(size().height, warning.height)
+    }
+
+    @MainActor
     func testWindowStatesRenderAtUsableSizes() async throws {
         let (app, kit) = try fixture()
         let conf = try write("[EnvironmentVariables]\n", "demo/cxbottle.conf")

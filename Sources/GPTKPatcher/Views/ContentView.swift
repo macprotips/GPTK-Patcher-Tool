@@ -180,7 +180,7 @@ struct ContentView: View {
         return engine.frameworkOverrides.filter { $0.versionSelection && !seen.contains($0.id) }.map(\.id)
     }
 
-    /// What affects the whole patch. Anything about one component is on its row instead.
+    /// Notices that affect the whole patch.
     @ViewBuilder private var notices: some View {
         let stack = VStack(spacing: 8) {
             if !pathOverrides.isEmpty {
