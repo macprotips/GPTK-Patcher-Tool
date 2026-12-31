@@ -4,6 +4,46 @@ import XCTest
 /// Graphics settings, app-wide and for one bottle.
 extension StabilityTests {
     @MainActor
+    func testSettingsPermissionMessageKeepsRecoveryDetailsAvailable() {
+        let app = root.appendingPathComponent("CrossOver Preview.app")
+        let denied = CocoaError(.fileWriteNoPermission, userInfo: [NSFilePathErrorKey: app.path])
+        let issue = SettingsIssue(saving: denied, app: app, bottle: false)
+        XCTAssertTrue(issue.needsPermission)
+        XCTAssertTrue(issue.message.contains("App Management"))
+        XCTAssertFalse(issue.message.contains(app.path))
+        XCTAssertNil(issue.recovery)
+
+        let failure = AppSettings.RecoveryError(cause: POSIXError(.EPERM), failures: ["Recovery files are at \(root.path)."], directory: root)
+        let recovery = SettingsIssue(saving: failure, app: app, bottle: false)
+        XCTAssertTrue(recovery.needsPermission)
+        XCTAssertTrue(recovery.message.contains("restored"))
+        XCTAssertFalse(recovery.message.contains(root.path))
+        XCTAssertTrue(recovery.details.contains(root.path))
+        XCTAssertEqual(recovery.recovery, root)
+
+        let bottle = SettingsIssue(saving: denied, app: app, bottle: true)
+        XCTAssertFalse(bottle.needsPermission)
+        XCTAssertTrue(bottle.message.contains("bottle"))
+        XCTAssertFalse(SettingsIssue(saving: CocoaError(.fileWriteOutOfSpace), app: app, bottle: false).needsPermission)
+    }
+
+    func testFailedSettingsWriteLeavesExistingConfigAndBackupAlone() throws {
+        let (app, _) = try fixture()
+        let conf = app.globalConfig
+        let backup = conf.appendingPathExtension("gptkpatcher.bak")
+        try fm.copyItem(at: conf, to: backup)
+        let originals = try [conf, backup].map { try FileHandle(forReadingFrom: $0) }
+        defer { originals.forEach { try? $0.close() } }
+        XCTAssertThrowsError(try AppSettings.apply([("invalid key", "bad")], to: app))
+        for (url, handle) in zip([conf, backup], originals) {
+            var info = stat()
+            XCTAssertEqual(fstat(handle.fileDescriptor, &info), 0)
+            XCTAssertGreaterThan(info.st_nlink, 0, "The original file must stay in place")
+            XCTAssertEqual(try handle.readToEnd(), try Data(contentsOf: url))
+        }
+    }
+
+    @MainActor
     func testFinishScreenSettingsFollowThePatchedCopy() throws {
         let (source, kit) = try fixture()
         let before = try Data(contentsOf: source.globalConfig)

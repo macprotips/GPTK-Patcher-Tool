@@ -10,6 +10,38 @@ struct Failure: Equatable {
     var canQuit = false
 }
 
+struct SettingsIssue {
+    let message: String
+    let details: String
+    var needsPermission = false
+    var recovery: URL?
+
+    init(_ message: String) {
+        self.message = message
+        details = message
+    }
+
+    @MainActor init(saving error: Error, app: URL, bottle: Bool) {
+        let restore = error as? AppSettings.RecoveryError
+        let cause = restore?.cause ?? error
+        let denied = PatchEngine.failure(for: cause, destination: app).needsPermission
+        needsPermission = denied && !bottle
+        recovery = restore?.directory
+        details = error.localizedDescription
+        if recovery != nil {
+            message = denied
+                ? "Access denied. Some files couldn’t be restored. Check the recovery files before retrying."
+                : "Some files couldn’t be restored. Check the recovery files before retrying."
+        } else if needsPermission {
+            message = "Allow GPTK Patcher Tool in App Management, then click Apply again."
+        } else if denied {
+            message = "Couldn’t save. Check write access to this bottle."
+        } else {
+            message = "Couldn’t save. \(details)"
+        }
+    }
+}
+
 extension PatchEngine {
     /// One-line reason shown under an input that was rejected.
     static func reason(for error: Error) -> String {
@@ -41,7 +73,8 @@ extension PatchEngine {
             ? Failure(title: title, message: "macOS did not let this app change files in \(folder). Allow GPTK Patcher Tool in Privacy & Security > App Management, then try again.", needsPermission: true)
             : Failure(title: title, message: "\(folder) can't be written to. Choose another folder, then try again.")
         let nsError = error as NSError
-        let posix = (nsError.userInfo[NSUnderlyingErrorKey] as? NSError).flatMap { $0.domain == NSPOSIXErrorDomain ? $0.code : nil }
+        let posix = nsError.domain == NSPOSIXErrorDomain ? nsError.code :
+            (nsError.userInfo[NSUnderlyingErrorKey] as? NSError).flatMap { $0.domain == NSPOSIXErrorDomain ? $0.code : nil }
 
         if nsError.domain == NSCocoaErrorDomain {
             switch CocoaError.Code(rawValue: nsError.code) {

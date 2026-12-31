@@ -15,7 +15,7 @@ struct PatchedAppSettings: View {
     @State private var bottles: [BottleEnv.Bottle] = []
     @State private var values = GraphicsOptions()
     @State private var saved = GraphicsOptions()
-    @State private var error: String?
+    @State private var error: SettingsIssue?
     @State private var applied = false
     @State private var running: [BottleEnv.RunningBottle] = []
     /// Looking for running programs, which takes a moment.
@@ -69,7 +69,7 @@ struct PatchedAppSettings: View {
             let found = Result { try BottleEnv.editableBottles(app: CrossOverBundle(url: app.url)) }
             bottles = (try? found.get()) ?? []
             load()
-            if case .failure(let failure) = found { error = failure.localizedDescription }
+            if case .failure(let failure) = found { error = SettingsIssue(failure.localizedDescription) }
         }
         .onChange(of: scope) { _, _ in load() }
         .confirmationDialog(quitTitle, isPresented: $confirmQuit, titleVisibility: .visible) {
@@ -195,12 +195,22 @@ struct PatchedAppSettings: View {
         }
     }
 
-    private func errorMessage(_ error: String) -> some View {
-        HStack(alignment: .top, spacing: 8) {
-            CaptionWarning(error)
+    private func errorMessage(_ issue: SettingsIssue) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            CaptionWarning(issue.message)
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            CopyButton(text: error).controlSize(.small)
+            HStack {
+                if issue.needsPermission {
+                    Button("Open App Management", action: PatchEngine.openAppManagementSettings)
+                }
+                if let folder = issue.recovery {
+                    Button("Show Recovery Files") { NSWorkspace.shared.open(folder) }
+                }
+                Spacer()
+                CopyButton(text: issue.details).help("Copy the full error")
+            }
+            .controlSize(.small)
         }
     }
 
@@ -302,7 +312,7 @@ struct PatchedAppSettings: View {
                 completion()
             case .failure(let failure):
                 running = []
-                error = failure.localizedDescription
+                error = SettingsIssue(failure.localizedDescription)
             }
         }
     }
@@ -321,9 +331,9 @@ struct PatchedAppSettings: View {
             applyAfterQuit = false
             refreshRunning {
                 if case .failure(let failure) = result {
-                    error = failure.localizedDescription
+                    error = SettingsIssue(failure.localizedDescription)
                 } else if !running.isEmpty {
-                    error = "Some programs are still running. Check the bottles above and try again."
+                    error = SettingsIssue("Some programs are still running. Check the bottles above and try again.")
                 } else if pending {
                     write(reset: resetAfterQuit)
                 }
@@ -372,7 +382,7 @@ struct PatchedAppSettings: View {
                 load()
                 applied = true
             case .failure(let failure):
-                error = "Couldn't save: \(failure.localizedDescription)"
+                error = SettingsIssue(saving: failure, app: location, bottle: bottleConf != nil)
             }
         }
     }

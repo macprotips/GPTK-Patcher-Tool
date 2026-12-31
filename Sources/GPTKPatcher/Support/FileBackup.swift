@@ -33,9 +33,9 @@ final class FileBackup {
     func keepForRecovery() { retainForRecovery = true }
 
     /// Puts everything back and returns what went wrong.
-    func restore() -> [String] {
+    func restore(skipping unchanged: URL? = nil) -> [String] {
         var failures: [String] = []
-        for (original, backup) in files.reversed() {
+        for (original, backup) in files.reversed() where original != unchanged {
             do {
                 if FileSafety.exists(original) { try fm.removeItem(at: original) }
                 if let backup { try fm.copyItem(at: backup, to: original) }
