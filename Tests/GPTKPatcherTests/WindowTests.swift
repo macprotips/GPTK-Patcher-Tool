@@ -100,6 +100,31 @@ extension StabilityTests {
     }
 
     @MainActor
+    func testPatchedVersionsStartCollapsedAndRememberExpansion() throws {
+        let suite = "GPTKPatcher-window-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let engine = PatchEngine(bottles: [])
+        engine.destination = .crossOver
+        func height() -> CGFloat {
+            NSHostingView(rootView: ContentView(engine: engine, loadsData: false)
+                .defaultAppStorage(defaults)).fittingSize.height
+        }
+        let empty = height()
+        engine.patchedApps = (0..<6).map {
+            PatchedApp(url: root.appendingPathComponent("Patched \($0).app"), name: "CrossOver",
+                       gptkVersion: "4.0b4", patchedAt: nil)
+        }
+        let collapsed = height()
+        XCTAssertGreaterThan(collapsed, empty)
+        XCTAssertLessThan(collapsed - empty, 70)
+        defaults.set(true, forKey: "patchedVersionsExpanded")
+        XCTAssertEqual(height() - collapsed, 3 * 53 + 8, accuracy: 1)
+        defaults.set(false, forKey: "patchedVersionsExpanded")
+        XCTAssertEqual(height(), collapsed, accuracy: 1)
+    }
+
+    @MainActor
     func testWindowStatesRenderAtUsableSizes() async throws {
         let (app, kit) = try fixture()
         let conf = try write("[EnvironmentVariables]\n", "demo/cxbottle.conf")

@@ -7,6 +7,7 @@ struct ContentView: View {
     @State private var contentHeight: CGFloat = 0
     @State private var showLog = false
     @State private var showGraphicsSettings = false
+    @AppStorage("patchedVersionsExpanded") private var patchedVersionsExpanded = false
     @State private var confirmQuit = false
     @State private var showWhatChanges = false
     @State private var showSupportNotice = false
@@ -243,7 +244,7 @@ struct ContentView: View {
             notices
 
             if !engine.forNotProton, !engine.patchedApps.isEmpty {
-                Divider().padding(.vertical, 20)
+                Divider().padding(.top, 20).padding(.bottom, 12)
                 patchedList
             }
         }
@@ -259,21 +260,40 @@ struct ContentView: View {
 
     private var patchedList: some View {
         VStack(alignment: .leading, spacing: 8) {
-            // The count says there are more than the rows on screen.
-            SectionLabel("Already Patched Versions" + (engine.patchedApps.count > patchedRows ? " (\(engine.patchedApps.count))" : ""))
-            ScrollView {
-                VStack(spacing: 0) {
-                    ForEach(Array(engine.patchedApps.enumerated()), id: \.element.id) { index, app in
-                        if index > 0 { Divider().padding(.leading, RowMetrics.textInset) }
-                        PatchedAppRow(app: app, onForget: {
-                            PatchedAppRegistry.forget(app.url)
-                            engine.refreshPatchedApps()
-                        })
+            Button {
+                patchedVersionsExpanded.toggle()
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 12)
+                        .rotationEffect(.degrees(patchedVersionsExpanded ? 90 : 0))
+                        .animation(reduceMotion ? nil : .easeInOut(duration: 0.15), value: patchedVersionsExpanded)
+                    SectionLabel("Already Patched Versions (\(engine.patchedApps.count))")
+                }
+                .frame(maxWidth: .infinity, minHeight: 24, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(patchedVersionsExpanded ? "Expanded" : "Collapsed")
+            .accessibilityHint(patchedVersionsExpanded ? "Hide patched versions" : "Show patched versions")
+
+            if patchedVersionsExpanded {
+                ScrollView {
+                    VStack(spacing: 0) {
+                        ForEach(Array(engine.patchedApps.enumerated()), id: \.element.id) { index, app in
+                            if index > 0 { Divider().padding(.leading, RowMetrics.textInset) }
+                            PatchedAppRow(app: app, onForget: {
+                                PatchedAppRegistry.forget(app.url)
+                                engine.refreshPatchedApps()
+                            })
+                        }
                     }
                 }
+                .frame(height: CGFloat(patchedRows) * 53)
+                .modifier(BoxChrome())
             }
-            .frame(height: CGFloat(patchedRows) * 53)
-            .modifier(BoxChrome())
         }
     }
 
