@@ -17,7 +17,7 @@ struct PatchedAppSettings: View {
     @State private var saved = GraphicsOptions()
     @State private var error: String?
     @State private var applied = false
-    @State private var running: BottleEnv.RunningBottle?
+    @State private var running: [BottleEnv.RunningBottle] = []
     /// Looking for running programs, which takes a moment.
     @State private var checking = false
     /// Bottles with settings of their own.
@@ -53,7 +53,7 @@ struct PatchedAppSettings: View {
                     target
                     Divider().padding(.vertical, 20)
                     settings.disabled(busy)
-                    if let running { runningNotice(running).padding(.top, 16) }
+                    if let first = running.first { runningNotice(first).padding(.top, 16) }
                     if let error { errorMessage(error).padding(.top, 16) }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -76,7 +76,7 @@ struct PatchedAppSettings: View {
             Button("Quit", role: .destructive, action: quitBottle)
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Unsaved progress in its games is lost.")
+            Text(quitWarning)
         }
         .alert(applyQuitTitle, isPresented: $promptQuitToApply) {
             Button("Quit and Apply", role: .destructive) {
@@ -85,7 +85,7 @@ struct PatchedAppSettings: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Quit it to apply the changes. Unsaved progress in its games is lost.")
+            Text(quitWarning)
         }
     }
 
@@ -235,10 +235,11 @@ struct PatchedAppSettings: View {
     // MARK: Running bottle
 
     private func runningNotice(_ running: BottleEnv.RunningBottle) -> some View {
-        Notice(kind: .warning, text: runningTitle(running), action: {
-            Button(quitting ? "Quitting…" : "Quit Bottle") { confirmQuit = true }.disabled(busy)
+        let multiple = self.running.count > 1
+        return Notice(kind: .warning, text: multiple ? "\(self.running.count) bottles are running" : runningTitle(running), action: {
+            Button(quitting ? "Quitting…" : multiple ? "Quit Bottles" : "Quit Bottle") { confirmQuit = true }.disabled(busy)
         }) {
-            Text(running.isStale
+            Text(multiple ? "Quit these bottles to change their settings." : running.isStale
                  ? "It was started by a CrossOver that was moved or renamed, and won't work until it's quit."
                  : "Quit it to change its settings.")
                 .font(.caption)
@@ -254,14 +255,18 @@ struct PatchedAppSettings: View {
         return "\(subject) is running"
     }
 
-    private var quitTitle: String {
-        if let bottle = scope.bottle { return "Quit everything running in the “\(bottle.name)” bottle?" }
-        return "Quit “\(running?.prefix.lastPathComponent ?? "the bottle")”?"
+    private var bottleNames: String {
+        running.map { "“\($0.prefix.lastPathComponent)”" }.joined(separator: ", ")
     }
 
+    private var quitTitle: String { "Quit everything running in \(bottleNames)?" }
+
     private var applyQuitTitle: String {
-        if let name = scope.bottle?.name ?? running?.prefix.lastPathComponent { return "The “\(name)” bottle is still running" }
-        return "A bottle is still running"
+        running.count > 1 ? "Quit \(bottleNames) to apply changes?" : "The \(bottleNames) bottle is still running"
+    }
+
+    private var quitWarning: String {
+        "Windows Steam and games will close. Programs that stay open will be forced to quit. Unsaved progress will be lost."
     }
 
     private func refreshOverrides() {
@@ -276,11 +281,6 @@ struct PatchedAppSettings: View {
         }
     }
 
-    private nonisolated static func scan(_ bottle: BottleEnv.Bottle?, app: URL) -> BottleEnv.RunningBottle? {
-        if let bottle { return BottleEnv.runningBottle(for: bottle) }
-        return BottleEnv.runningBottles(startedFrom: app).first
-    }
-
     private func refreshRunning(then completion: @escaping @MainActor () -> Void = {}) {
         let bottle = scope.bottle
         let location = app.url
@@ -288,36 +288,45 @@ struct PatchedAppSettings: View {
         scanID = id
         checking = true
         Task {
-            let result = await Task.detached { Self.scan(bottle, app: location) }.value
+            let result = await Task.detached {
+                Result { () -> [BottleEnv.RunningBottle] in
+                    if let bottle { return try BottleEnv.scan([bottle.conf.deletingLastPathComponent()]) }
+                    return try BottleEnv.runningBottles(startedFrom: location)
+                }
+            }.value
             guard scanID == id else { return }
-            running = result
             checking = false
-            completion()
+            switch result {
+            case .success(let found):
+                running = found
+                completion()
+            case .failure(let failure):
+                running = []
+                error = failure.localizedDescription
+            }
         }
     }
 
-    /// Quits what is running, then applies a waiting change if nothing is left.
+    /// Quit only the bottles named in the confirmation. Recheck before applying changes.
     private func quitBottle() {
-        guard running != nil else { return }
-        let bottle = scope.bottle
-        let location = app.url
+        guard !running.isEmpty, !busy else { return }
+        let targets = running
+        let owner = scope.bottle == nil ? targets.first?.cxRoot : nil
         quitting = true
+        error = nil
         Task {
-            let left = await Task.detached { () -> BottleEnv.RunningBottle? in
-                let targets = bottle.map { [BottleEnv.runningBottle(for: $0)].compactMap { $0 } }
-                    ?? BottleEnv.runningBottles(startedFrom: location)
-                targets.forEach(BottleEnv.quit)
-                return Self.scan(bottle, app: location)
-            }.value
+            let result = await Task.detached { Result { try BottleEnv.quit(targets, owner: owner) } }.value
             quitting = false
-            running = left
             let pending = applyAfterQuit
             applyAfterQuit = false
-            if left != nil {
-                error = "Some programs in the bottle couldn't be quit."
-            } else {
-                error = nil
-                if pending { write(reset: resetAfterQuit) }
+            refreshRunning {
+                if case .failure(let failure) = result {
+                    error = failure.localizedDescription
+                } else if !running.isEmpty {
+                    error = "Some programs are still running. Check the bottles above and try again."
+                } else if pending {
+                    write(reset: resetAfterQuit)
+                }
             }
         }
     }
@@ -327,6 +336,7 @@ struct PatchedAppSettings: View {
     private var conf: URL { scope.bottle?.conf ?? app.globalConfig }
 
     private func load() {
+        running = []
         let v = GraphicsOptions.load(from: conf, inheriting: scope.bottle == nil ? nil : app.globalConfig)
         values = v
         saved = v
@@ -341,7 +351,7 @@ struct PatchedAppSettings: View {
         applied = false
         resetAfterQuit = reset
         refreshRunning {
-            if running != nil { promptQuitToApply = true } else { write(reset: reset) }
+            if !running.isEmpty { promptQuitToApply = true } else { write(reset: reset) }
         }
     }
 

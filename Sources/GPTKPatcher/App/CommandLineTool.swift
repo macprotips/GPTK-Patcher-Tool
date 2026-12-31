@@ -65,11 +65,11 @@ enum CommandLineTool {
             let matches = try BottleEnv.editableBottles().filter { $0.name == name }
             guard matches.count <= 1 else { fail("multiple bottles named \(name)") }
             guard let bottle = matches.first else { fail("no bottle named \(name)") }
-            guard let running = BottleEnv.runningBottle(for: bottle) else { print("Nothing from the \(name) bottle is running."); exit(0) }
+            guard let running = try BottleEnv.runningBottle(for: bottle) else { print("Nothing from the \(name) bottle is running."); exit(0) }
             print("\(dryRun ? "Running in" : "Ending") \(name): server \(running.serverPID.map(String.init) ?? "none"), \(running.clientPIDs.count) program(s)\(running.isStale ? ", stale session" : ""), pids \(running.clientPIDs.map(String.init).joined(separator: " "))")
             if dryRun { exit(0) }
-            BottleEnv.quit(running)
-            if let left = BottleEnv.runningBottle(for: bottle) { print("Still running: \(left.clientPIDs.count) program(s)"); exit(2) }
+            do { try BottleEnv.quit([running]) }
+            catch PatchError.stillRunning(let message) { fail(message, status: 2) }
             print("Done. Nothing from the \(name) bottle is running.")
             exit(0)
         } catch { fail(error.localizedDescription) }

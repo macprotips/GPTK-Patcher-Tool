@@ -225,8 +225,7 @@ extension StabilityTests {
         XCTAssertEqual(stubborn.terminationStatus, SIGKILL)
     }
 
-    func testQuitAllClosesBothWindowsSteamSessionsAndRestartedHelper() throws {
-        let (app, _) = try fixture()
+    private func steamLoader() throws -> URL {
         let source = try write(#"""
         #include <signal.h>
         #include <unistd.h>
@@ -245,6 +244,58 @@ extension StabilityTests {
         }
         """#, "steam.c")
         let loader = root.appendingPathComponent("wineloader")
+        try Shell.check("/usr/bin/xcrun", ["clang", "-o", loader.path, source.path])
+        return loader
+    }
+
+    func testQuitBottleFindsSteamMenuHelpersByTheirOpenFilesWithoutAServer() throws {
+        let (app, _) = try fixture()
+        let loader = try steamLoader()
+        let home = root.resolvingSymlinksInPath()
+        let helper = home.appendingPathComponent("Applications/CrossOver/Steam/Steam (test).app/Contents/MacOS/Menu Helper")
+        let macSteam = home.appendingPathComponent("Applications/Steam")
+        try fm.createDirectory(at: helper.deletingLastPathComponent(), withIntermediateDirectories: true)
+        for file in [helper, macSteam] { try fm.copyItem(at: loader, to: file) }
+        let testFile = try write("", "test/drive_c/Steam/cache")
+        let otherFile = try write("", "Steam/drive_c/Steam/cache")
+        let test = root.appendingPathComponent("test")
+        let other = root.appendingPathComponent("Steam")
+        let cx = try XCTUnwrap(app.sharedSupport.resourceValues(forKeys: [.canonicalPathKey]).canonicalPath)
+        var children: [Process] = []
+        defer { for child in children where child.isRunning { kill(child.processIdentifier, SIGKILL) } }
+        func start(_ binary: URL, reading file: URL, owner: String, restart: Bool = false) throws -> Process {
+            let child = Process()
+            child.executableURL = binary
+            child.arguments = ["Steam.exe"] + (restart ? [helper.path] : [])
+            child.standardInput = try FileHandle(forReadingFrom: file)
+            child.environment = ["CX_ROOT": owner]
+            try child.run()
+            children.append(child)
+            return child
+        }
+        let first = try start(helper, reading: testFile, owner: cx)
+        let second = try start(loader, reading: testFile, owner: cx, restart: true)
+        let neighbor = try start(helper, reading: otherFile, owner: cx)
+        let unrelated = try start(helper, reading: testFile, owner: root.appendingPathComponent("Other.app").path)
+        let native = try start(macSteam, reading: testFile, owner: cx)
+        Thread.sleep(forTimeInterval: 0.3)
+        let all = try BottleEnv.scan([other, test], owner: cx, home: home)
+        XCTAssertEqual(all.map(\.clientPIDs), [[neighbor.processIdentifier], [first.processIdentifier, second.processIdentifier].sorted()])
+        let selected = try BottleEnv.scan([test], owner: cx, home: home)
+        XCTAssertEqual(selected.count, 1)
+        XCTAssertNil(selected.first?.serverPID)
+        try BottleEnv.quit(selected, owner: cx, home: home)
+        XCTAssertFalse(first.isRunning)
+        XCTAssertFalse(second.isRunning)
+        XCTAssertTrue(neighbor.isRunning)
+        XCTAssertTrue(unrelated.isRunning)
+        XCTAssertTrue(native.isRunning)
+        XCTAssertTrue(try BottleEnv.scan([test], owner: cx, home: home).isEmpty)
+    }
+
+    func testQuitAllClosesBothWindowsSteamSessionsAndRestartedHelper() throws {
+        let (app, _) = try fixture()
+        let loader = try steamLoader()
         let helper = root.appendingPathComponent("wine64-preloader")
         let server = app.sharedSupport.appendingPathComponent("wineserver-arm64")
         let native = root.appendingPathComponent("Steam")
@@ -253,7 +304,6 @@ extension StabilityTests {
         try fm.createDirectory(at: temporary.deletingLastPathComponent(), withIntermediateDirectories: true)
         try fm.createSymbolicLink(at: temporary.deletingLastPathComponent().appendingPathComponent("ntdll.so"),
                                   withDestinationURL: library)
-        try Shell.check("/usr/bin/xcrun", ["clang", "-o", loader.path, source.path])
         for url in [helper, server, native, temporary] { try fm.copyItem(at: loader, to: url) }
         let prefix = try write("", "Second bottle/cxbottle.conf").deletingLastPathComponent()
         var children: [Process] = []

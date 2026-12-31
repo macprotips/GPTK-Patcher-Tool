@@ -5,10 +5,12 @@ extension BottleEnv {
     /// A bottle with Wine processes still alive: its wineserver, or programs left from a session.
     struct RunningBottle: Sendable {
         let prefix: URL
-        let serverPID: Int32?
+        let servers: Set<Identity>
+        let clients: Set<Identity>
+        var serverPID: Int32? { servers.first?.pid }
         /// The CrossOver that started the session (its SharedSupport/CrossOver folder), if known.
         let cxRoot: String?
-        let clientPIDs: [Int32]
+        var clientPIDs: [Int32] { clients.map(\.pid).sorted() }
 
         /// That CrossOver has been moved or renamed, so programs hang talking to this session.
         var isStale: Bool { cxRoot.map { !FileManager.default.fileExists(atPath: $0) } ?? false }
@@ -48,20 +50,71 @@ extension BottleEnv {
         }
     }
 
-    static func runningBottle(for bottle: Bottle) -> RunningBottle? {
-        let prefix = bottle.conf.deletingLastPathComponent().standardizedFileURL
-        let server = servers().first { $0.prefix == prefix }
-        let clients = Self.clients(inPrefix: prefix).map(\.pid).sorted()
-        guard server != nil || !clients.isEmpty else { return nil }
-        return RunningBottle(prefix: prefix, serverPID: server?.pid, cxRoot: server?.cxRoot, clientPIDs: clients)
+    static func runningBottle(for bottle: Bottle) throws -> RunningBottle? {
+        try scan([bottle.conf.deletingLastPathComponent()]).first
     }
 
-    /// The bottles started from the given CrossOver app.
-    static func runningBottles(startedFrom app: URL) -> [RunningBottle] {
-        let root = app.appendingPathComponent("Contents/SharedSupport/CrossOver").standardizedFileURL.path
-        let bottles = (try? discover(app: CrossOverBundle(url: app))) ?? []
-        return bottles.compactMap(runningBottle(for:)).filter { bottle in
-            bottle.cxRoot.map { URL(fileURLWithPath: $0).standardizedFileURL.path == root } ?? false
+    static func runningBottles(startedFrom app: URL) throws -> [RunningBottle] {
+        let bundle = try CrossOverBundle(url: app)
+        let prefixes = try discover(app: bundle).map { $0.conf.deletingLastPathComponent() }
+        return try scan(prefixes, owner: canonicalPath(bundle.sharedSupport))
+    }
+
+    /// CrossOver groups launchers by program. Steam/Steam (test).app can belong to the test bottle.
+    private static func isLauncher(_ path: String, home: URL) -> Bool {
+        path.hasSuffix(".app/Contents/MacOS/Menu Helper")
+            && path.hasPrefix(canonicalPath(home.appendingPathComponent("Applications/CrossOver")) + "/")
+    }
+
+    /// Read the process list once for all bottles. A Menu Helper can outlive its server and have
+    /// no WINEPREFIX. Match it by the bottle or server files it still holds open.
+    static func scan(_ prefixes: [URL], owner: String? = nil,
+                     home: URL = FileManager.default.homeDirectoryForCurrentUser) throws -> [RunningBottle] {
+        guard !prefixes.isEmpty else { return [] }
+        let failure = PatchError.io("Couldn't check which programs are running in CrossOver. Try again.")
+        guard let processes = listProcesses() else { throw failure }
+        let roots = prefixes.map(bottleRoots)
+        var candidates: [(id: Identity, prefix: String?, owner: String?)] = []
+        var inspect: [Int32] = []
+        for process in processes {
+            guard let id = Identity(process.pid) else { continue }
+            let path = id.executable
+            let loader = temporaryLoaderRoot(path)
+            guard isWineExecutable(path) || loader != nil || isLauncher(path, home: home) else { continue }
+            let env = wineEnvironment(id.pid)
+            let prefix = env["WINEPREFIX"].map { canonicalPath(URL(fileURLWithPath: $0)) }
+            if let prefix, !roots.contains(where: { $0[0] == prefix }) { continue }
+            let cx = loader ?? crossOverRoot(path) ?? env["CX_ROOT"].map { canonicalPath(URL(fileURLWithPath: $0)) }
+            if prefix == nil || cx == nil { inspect.append(id.pid) }
+            candidates.append((id, prefix, cx))
+        }
+        guard let files = inspect.isEmpty ? [:] : openFiles(of: inspect) else { throw failure }
+        var matched = [Int: [(id: Identity, owner: String?)]]()
+        for candidate in candidates {
+            let paths = files[candidate.id.pid] ?? []
+            let index: Int?
+            if let prefix = candidate.prefix {
+                index = roots.firstIndex { $0[0] == prefix }
+            } else {
+                let matches = roots.indices.filter { i in
+                    paths.contains { path in roots[i].contains { path == $0 || path.hasPrefix($0 + "/") } }
+                }
+                guard matches.count <= 1 else { throw failure }
+                index = matches.first
+            }
+            guard let index else { continue }
+            let cx = candidate.owner ?? paths.first(where: { $0.hasSuffix("/ntdll.so") }).flatMap { crossOverRoot(String($0)) }
+            matched[index, default: []].append((candidate.id, cx))
+        }
+        return prefixes.indices.compactMap { i in
+            guard let group = matched[i] else { return nil }
+            let serverOwner = group.first { isServer($0.id.executable) }?.owner
+            let targets = group.filter { owner == nil || ($0.owner ?? serverOwner) == owner }
+            guard !targets.isEmpty else { return nil }
+            let ids = Set(targets.map(\.id))
+            let servers = ids.filter { isServer($0.executable) }
+            return RunningBottle(prefix: prefixes[i], servers: servers, clients: ids.subtracting(servers),
+                                 cxRoot: owner ?? serverOwner ?? targets.compactMap(\.owner).first)
         }
     }
 
@@ -80,7 +133,6 @@ extension BottleEnv {
         guard let processes = listProcesses() else { return nil }
         let root = canonicalPath(app) + "/"
         let cxRoot = root + "Contents/SharedSupport/CrossOver"
-        let launchers = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications/CrossOver").path + "/"
         var found: [AppProcess] = []
         var candidates: [(entry: AppProcess, prefix: String?)] = []
         for process in processes {
@@ -95,7 +147,7 @@ extension BottleEnv {
                 continue
             }
             let bundled = path.hasPrefix(root)
-            let launcher = path.hasPrefix(launchers) && path.contains(".app/Contents/MacOS/")
+            let launcher = isLauncher(path, home: FileManager.default.homeDirectoryForCurrentUser)
             let temporary = temporaryLoaderRoot(path)
             guard isWineExecutable(path) || temporary != nil || launcher else {
                 if bundled {
@@ -117,7 +169,7 @@ extension BottleEnv {
                 if isServer(path), let prefix, FileManager.default.fileExists(atPath: prefix + "/cxbottle.conf") {
                     session.prefixes.insert(prefix)
                 }
-            } else if !launcher || prefix != nil {
+            } else {
                 candidates.append((entry, prefix))
             }
         }
@@ -147,24 +199,27 @@ extension BottleEnv {
 
     // MARK: Quitting
 
-    /// Ends everything in the bottle. The server stops its programs as CrossOver's own Quit does,
-    /// and whatever survives is ended directly. Process ids are looked up afresh.
-    static func quit(_ running: RunningBottle) {
-        let before = clients(inPrefix: running.prefix)
-        if let server = servers().first(where: { $0.prefix == running.prefix }) {
-            let environment = ["WINEPREFIX": running.prefix.path]
-            if FileManager.default.isExecutableFile(atPath: server.binary) {
-                _ = try? Shell.run(server.binary, ["-k15"], environment: environment, timeout: 3)
-                waitForExit([server.identity], seconds: 3)
-                if server.identity.current {
-                    _ = try? Shell.run(server.binary, ["-k"], environment: environment, timeout: 3)
-                    waitForExit([server.identity], seconds: 1)
+    /// Keep the confirmed bottles in scope while Steam exits and starts replacement helpers.
+    static func quit(_ bottles: [RunningBottle], owner: String? = nil,
+                     home: URL = FileManager.default.homeDirectoryForCurrentUser) throws {
+        let prefixes = bottles.map(\.prefix)
+        var quiet = false
+        var attempts = 0
+        while true {
+            let running = try scan(prefixes, owner: owner, home: home)
+            if running.isEmpty {
+                if quiet { return }
+                quiet = true
+            } else {
+                guard attempts < 4 else {
+                    throw PatchError.stillRunning("Some programs are still running in CrossOver. Try quitting them again.")
                 }
+                attempts += 1
+                quiet = false
+                end(Set(running.flatMap { $0.servers.union($0.clients) }))
             }
-            server.identity.signal(SIGKILL)
-            waitForExit([server.identity], seconds: 1)
+            Thread.sleep(forTimeInterval: 0.3)
         }
-        end(before.union(clients(inPrefix: running.prefix)))
     }
 
     /// Asks each process to stop, and ends any still there a few seconds later.
@@ -253,7 +308,10 @@ extension BottleEnv {
         let link = folder.appendingPathComponent("ntdll.so")
         guard folder.lastPathComponent.hasPrefix("winetemp-"),
               (try? FileManager.default.destinationOfSymbolicLink(atPath: link.path)) != nil else { return nil }
-        let library = canonicalPath(link)
+        return crossOverRoot(canonicalPath(link))
+    }
+
+    private static func crossOverRoot(_ library: String) -> String? {
         guard let range = library.range(of: ".app/Contents/SharedSupport/CrossOver/") else { return nil }
         return String(library[..<range.upperBound].dropLast())
     }
@@ -281,54 +339,7 @@ extension BottleEnv {
         return result
     }
 
-    private struct Server {
-        let identity: Identity
-        var pid: Int32 { identity.pid }
-        var binary: String { identity.executable }
-        let prefix: URL
-        let cxRoot: String?
-    }
-
-    private static func servers() -> [Server] {
-        (listProcesses() ?? []).compactMap { process in
-            guard let id = Identity(process.pid), isServer(id.executable), isWineExecutable(id.executable) else { return nil }
-            let env = wineEnvironment(process.pid)
-            guard let prefix = env["WINEPREFIX"] else { return nil }
-            return Server(identity: id,
-                          prefix: URL(fileURLWithPath: prefix).standardizedFileURL, cxRoot: env["CX_ROOT"])
-        }
-    }
-
-    /// A bottle's Windows programs and Wine helpers, told by the files they hold open in the bottle
-    /// or in its wineserver's folder.
-    private static func clients(inPrefix prefix: URL) -> Set<Identity> {
-        let folder = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Applications/CrossOver/\(prefix.lastPathComponent)").path + "/"
-        let roots = bottleRoots(prefix)
-        var found = Set<Identity>()
-        var candidates: [Identity] = []
-        for process in listProcesses() ?? [] {
-            guard let id = Identity(process.pid) else { continue }
-            let path = id.executable
-            let launcher = path.hasPrefix(folder) && path.contains(".app/Contents/MacOS/")
-            guard launcher || temporaryLoaderRoot(path) != nil || (isWineExecutable(path) && !isServer(path)) else { continue }
-            if let bottle = wineEnvironment(id.pid)["WINEPREFIX"] {
-                if canonicalPath(URL(fileURLWithPath: bottle)) == roots[0] { found.insert(id) }
-            } else if launcher {
-                found.insert(id)
-            } else {
-                candidates.append(id)
-            }
-        }
-        guard !candidates.isEmpty, let files = openFiles(of: candidates.map(\.pid)) else { return found }
-        for id in candidates where files[id.pid]?.contains(where: { path in
-            roots.contains { path == $0 || path.hasPrefix($0 + "/") }
-        }) == true { found.insert(id) }
-        return found
-    }
-
     private static func bottleRoots(_ prefix: URL) -> [String] {
         [canonicalPath(prefix)] + (BottleConfigLock.id(of: prefix).map { ["/private/tmp/.wine-\(getuid())/server-" + $0] } ?? [])
     }
-
 }

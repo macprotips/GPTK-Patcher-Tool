@@ -128,11 +128,11 @@ enum D3DMetalOverrides {
             return snapshot
         }
         guard CXConfig.value(of: key, in: config) == entry.value else { throw changed }
-        if let bottle = entry.bottle, BottleEnv.runningBottle(for: bottle) != nil {
+        if let bottle = entry.bottle, try BottleEnv.runningBottle(for: bottle) != nil {
             throw PatchError.io("Quit the \(bottle.name) bottle before changing its framework. Running games keep the framework they already loaded.")
         }
         if entry.bottle == nil, entry.config != app.globalConfig,
-           try BottleEnv.discover(app: app).contains(where: { BottleEnv.runningBottle(for: $0) != nil }) {
+           try BottleEnv.discover(app: app).contains(where: { try BottleEnv.runningBottle(for: $0) != nil }) {
             throw PatchError.io("Quit running CrossOver bottles before changing the user-wide framework setting.")
         }
         return try AppSettings.apply([(key, nil)], to: app,
