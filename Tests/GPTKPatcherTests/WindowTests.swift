@@ -95,9 +95,11 @@ extension StabilityTests {
              "moltenVKBuild": "standard", "environment": {}}
             """.utf8).write(to: patched.appendingPathComponent(PatchedAppRegistry.receiptPath))
         engine.patchedApps.insert(try XCTUnwrap(PatchedAppRegistry.read(patched)), at: 0)
-        let states: [(String, Phase)] = [("ready", .idle), ("with-builds", .idle), ("override", .idle), ("signing", .running(.signing)), ("error", .failed(failure)), ("success", .done(patched)), ("first-launch", .idle)]
+        let states: [(String, Phase)] = [("no-layers", .idle), ("ready", .idle), ("with-builds", .idle), ("override", .idle), ("signing", .running(.signing)), ("error", .failed(failure)), ("success", .done(patched)), ("first-launch", .idle)]
         for (name, phase) in states {
             engine.phase = phase
+            if name == "no-layers" { engine.selectedToolkit = nil }
+            if name == "ready" { engine.selectedToolkit = kit }
             if name == "with-builds" {
                 engine.selectedDXMT = try dxmtBuild("0.80")
                 engine.selectMoltenVK(try moltenVKBuild())
