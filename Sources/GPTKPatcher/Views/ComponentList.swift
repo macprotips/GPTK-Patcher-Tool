@@ -14,27 +14,23 @@ struct ComponentList: View {
             }
             .fixedSize(horizontal: false, vertical: true)
 
-            // Use the full width for errors and compatibility advice, even on a narrow screen.
-            message("Game Porting Toolkit", engine.toolkitStatus, dismiss: engine.dismissToolkitError,
-                    issue: engine.compatibilityIssue)
-            message("DXMT", engine.dxmtStatus, dismiss: engine.dismissDXMTError)
-            message("DXVK", engine.dxvkStatus, dismiss: engine.dismissDXVKError,
-                    issue: engine.dxvkIssue, note: engine.dxvkPerGameNote)
-            message("Vulkan", engine.vulkanStatus, dismiss: engine.dismissVulkanError,
-                    issue: engine.vulkanIssue, note: engine.vulkanNote)
+            if let issue = engine.graphicsBlocker {
+                CaptionWarning("Can’t patch. \(issue)", tint: .red).textSelection(.enabled)
+            }
+            fileError("Game Porting Toolkit", engine.toolkitStatus, dismiss: engine.dismissToolkitError)
+            fileError("DXMT", engine.dxmtStatus, dismiss: engine.dismissDXMTError)
+            fileError("DXVK", engine.dxvkStatus, dismiss: engine.dismissDXVKError)
+            fileError("Vulkan", engine.vulkanStatus, dismiss: engine.dismissVulkanError)
         }
     }
 
-    @ViewBuilder private func message(_ layer: String, _ status: DropStatus, dismiss: @escaping () -> Void,
-                                      issue: String? = nil, note: String? = nil) -> some View {
+    @ViewBuilder private func fileError(_ layer: String, _ status: DropStatus, dismiss: @escaping () -> Void) -> some View {
         if case .failed(let error) = status {
             HStack(alignment: .firstTextBaseline) {
                 CaptionWarning("\(layer): \(error)", tint: .red).textSelection(.enabled)
                 Spacer(minLength: 8)
                 Button("Dismiss", action: dismiss).controlSize(.small)
             }
-        } else if let text = issue ?? note {
-            CaptionWarning("\(layer): \(text)", tint: issue == nil ? .orange : .red)
         }
     }
 }
@@ -261,7 +257,6 @@ private struct DXVKTile: View {
         var notes: [String] = []
         if engine.dxvkBuilds.isEmpty { notes.append("Drop a DXVK release here") }
         if let build = engine.selectedDXVK {
-            if !build.runsOnMoltenVK { notes.append("Needs KosmicKrisp") }
             // CrossOver runs 64-bit games on Wine's own graphics there.
             if engine.crossOver?.hasARM64Wine == true,
                !FileManager.default.isDirectory(build.path.appendingPathComponent("aarch64-windows")) {
@@ -328,8 +323,10 @@ private struct VulkanTile: View {
         var notes: [String] = []
         if let build = engine.selectedKosmicKrisp {
             if let version = KosmicKrispLibrary.version(in: build.name) { notes.append(version) }
-            notes.append(engine.forNotProton ? "Turned on per game" : "Every game uses it")
-            if build.runsDXVK2 == false { notes.append("Runs Gcenx's DXVK") }
+            if engine.forNotProton { notes.append("Turned on per game") }
+            else if engine.crossOver?.hasARM64Wine == true, !build.architectures.contains("arm64") {
+                notes.append("Intel bottles only")
+            }
         } else if let build = engine.selectedMoltenVK {
             if let version = build.version, engine.installedVulkan != "MoltenVK \(version)" {
                 notes.append("Installs MoltenVK \(version)")

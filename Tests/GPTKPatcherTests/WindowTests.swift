@@ -100,6 +100,67 @@ extension StabilityTests {
     }
 
     @MainActor
+    func testOnlyBlockingGraphicsConflictsAppearUnderTheTiles() throws {
+        let (app, _) = try fixture()
+        let engine = PatchEngine(bottles: [])
+        engine.crossOver = app
+        let driver = KosmicKrispBuild(name: "KosmicKrisp", path: root, architectures: ["x86_64"], importedAt: Date(), runsDXVK2: false)
+        let dxvk = DXVKBuild(name: "dxvk-v3.2", version: "3.2", runsOnMoltenVK: false, path: root, importedAt: Date())
+        engine.selectMoltenVK(try moltenVKBuild(named: "Detroit", binary: "/usr/bin/true"))
+        engine.dxvkBuilds = [dxvk]
+        engine.kosmicKrispBuilds = [driver]
+        func height() -> CGFloat {
+            NSHostingView(rootView: ComponentList(engine: engine).frame(width: 648)).fittingSize.height
+        }
+        let compatible = height()
+        XCTAssertTrue(engine.isReady)
+        XCTAssertNil(engine.graphicsBlocker)
+        XCTAssertNotNil(engine.nextStep)
+        engine.selectDXVK(dxvk)
+        XCTAssertFalse(engine.isReady)
+        let conflict = try XCTUnwrap(engine.graphicsBlocker)
+        XCTAssertTrue(conflict.contains("DXVK 3.2 needs KosmicKrisp"))
+        XCTAssertFalse(conflict.contains("DXMT"))
+        let blocked = height()
+        XCTAssertGreaterThan(blocked, compatible)
+        engine.dxvkStatus = .failed("Couldn't read the archive.")
+        XCTAssertGreaterThan(height(), blocked, "An import error must not hide the patch blocker")
+        engine.dismissDXVKError()
+        XCTAssertEqual(height(), blocked)
+        engine.clearDXVK()
+        XCTAssertTrue(engine.isReady)
+        XCTAssertEqual(height(), compatible)
+
+        engine.selectDXVK(dxvk)
+        engine.kosmicKrispBuilds = []
+        if KosmicKrispLibrary.isSupported {
+            XCTAssertTrue(try XCTUnwrap(engine.graphicsBlocker).contains("Add"))
+        }
+        engine.selectKosmicKrisp(driver)
+        XCTAssertTrue(try XCTUnwrap(engine.graphicsBlocker).contains("Gcenx"))
+        var supported = dxvk
+        supported.bySikarugir = true
+        engine.selectDXVK(supported)
+        XCTAssertTrue(engine.isReady)
+        XCTAssertNil(engine.graphicsBlocker)
+    }
+
+    @MainActor
+    func testPreviewDoesNotRecommendDXMT080For32BitGames() throws {
+        let (app, _) = try fixture()
+        let info = app.url.appendingPathComponent("Contents/Info.plist")
+        try plist(["CFBundleIdentifier": "com.codeweavers.CrossOver", "CFBundleName": "CrossOver Preview"], at: info)
+        let engine = PatchEngine(bottles: [])
+        engine.crossOver = try CrossOverBundle(url: app.url)
+        engine.selectMoltenVK(try moltenVKBuild())
+        engine.selectDXMT(try dxmtBuild("0.80"))
+        XCTAssertNil(engine.graphicsBlocker)
+        XCTAssertTrue(try XCTUnwrap(engine.nextStep).contains("0.81"))
+        engine.selectDXMT(try dxmtBuild("0.81"))
+        XCTAssertFalse(try XCTUnwrap(engine.nextStep).contains("0.81"))
+    }
+
+    @MainActor
     func testPatchedVersionsStartCollapsedAndRememberExpansion() throws {
         let suite = "GPTKPatcher-window-\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
