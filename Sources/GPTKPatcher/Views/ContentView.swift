@@ -218,10 +218,10 @@ struct ContentView: View {
             }
 
             VStack(alignment: .leading, spacing: 8) {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
                     SectionLabel("Graphics Layers")
                     if engine.crossOver != nil, !engine.hasSomethingToInstall {
-                        Text("Choose at least one to patch.").font(.caption).foregroundStyle(.secondary)
+                        Text("- Choose at least one to patch.").font(.caption).foregroundStyle(.secondary)
                     }
                 }
                 ComponentList(engine: engine)
