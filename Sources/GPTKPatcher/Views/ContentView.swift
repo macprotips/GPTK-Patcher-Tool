@@ -288,10 +288,16 @@ struct ContentView: View {
             Spacer()
             if engine.offersKosmicKrisp { KosmicKrispButton(engine: engine) }
             if engine.forNotProton { D3DMetalOptionsButton(engine: engine) }
-            Button(engine.forNotProton ? "Patch NotProton" : "Patch CrossOver", action: engine.patch)
-                .keyboardShortcut(.defaultAction)
-                .buttonStyle(.borderedProminent)
-                .disabled(!engine.isReady)
+            Button(action: engine.patch) {
+                Text(engine.forNotProton ? "Patch NotProton" : "Patch CrossOver")
+                    .font(.system(size: 15, weight: .semibold))
+                    .frame(minWidth: 144, minHeight: 26)
+            }
+            .keyboardShortcut(.defaultAction)
+            .buttonStyle(.borderedProminent)
+            .buttonBorderShape(.capsule)
+            .controlSize(.large)
+            .disabled(!engine.isReady)
         }
     }
 
