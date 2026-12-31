@@ -100,6 +100,32 @@ extension StabilityTests {
     }
 
     @MainActor
+    func testGraphicsMenusStayPutWhenVersionNotesAppear() throws {
+        let (app, kit) = try fixture()
+        try Data("\0v0.80\0".utf8).write(to: dxmtDir(app.url).appendingPathComponent("x86_64-windows/d3d11.dll"))
+        _ = try write("\0v1.10.3\0", "CrossOver.app/Contents/SharedSupport/CrossOver/lib/dxvk/x86_64-windows/d3d11.dll")
+        try Data("1.4.3\n".utf8).write(to: mvkSlots(app.url)[0])
+        let engine = PatchEngine(bottles: [])
+        engine.crossOver = app
+        engine.toolkits = [kit]
+        let dxmt = try dxmtBuild("0.80")
+        engine.dxmtBuilds = [dxmt]
+        engine.dxvkBuilds = [DXVKBuild(name: "dxvk-v1.10.3", version: "1.10.3", runsOnMoltenVK: true,
+                                       path: root, importedAt: Date())]
+        func height() -> CGFloat {
+            NSHostingView(rootView: ComponentList(engine: engine).frame(width: 648)).fittingSize.height
+        }
+        let idle = height()
+        engine.selectDXMT(dxmt)
+        XCTAssertEqual(height(), idle, accuracy: 1)
+        engine.selectToolkit(kit)
+        XCTAssertEqual(height(), idle, accuracy: 1)
+        engine.selectMoltenVK(MoltenVKBuild(name: "Detroit", version: "1.4.2", path: root,
+                                             architectures: ["x86_64"], importedAt: Date()))
+        XCTAssertEqual(height() - idle, 13, accuracy: 1, "Detroit’s name should fit on one extra line")
+    }
+
+    @MainActor
     func testOnlyBlockingGraphicsConflictsAppearUnderTheTiles() throws {
         let (app, _) = try fixture()
         let engine = PatchEngine(bottles: [])
@@ -180,7 +206,8 @@ extension StabilityTests {
         XCTAssertGreaterThan(collapsed, empty)
         XCTAssertLessThan(collapsed - empty, 70)
         defaults.set(true, forKey: "patchedVersionsExpanded")
-        XCTAssertEqual(height() - collapsed, 3 * 53 + 8, accuracy: 1)
+        // Three rows, the gap below the heading and the expanded list's extra bottom inset.
+        XCTAssertEqual(height() - collapsed, 3 * 53 + 8 + 12, accuracy: 1)
         defaults.set(false, forKey: "patchedVersionsExpanded")
         XCTAssertEqual(height(), collapsed, accuracy: 1)
     }

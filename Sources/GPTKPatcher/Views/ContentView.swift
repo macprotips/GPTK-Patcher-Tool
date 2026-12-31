@@ -20,6 +20,17 @@ struct ContentView: View {
 
     private let width: CGFloat = 720
     private let margin: CGFloat = 36
+    private let actionSpacing: CGFloat = 18
+    private let disclosureSpacing: CGFloat = 12
+
+    private var showsPatchedList: Bool { !engine.forNotProton && !engine.patchedApps.isEmpty }
+
+    private var bottomInset: CGFloat {
+        if engine.destination == nil { return 32 }
+        // Centre the collapsed disclosure between the divider and the window edge.
+        if isChoosing && showsPatchedList && !patchedVersionsExpanded { return disclosureSpacing }
+        return 24
+    }
 
     private var page: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -27,7 +38,7 @@ struct ContentView: View {
                 ChoiceView(engine: engine)
             } else {
                 header
-                    .padding(.bottom, 24)
+                    .padding(.bottom, isChoosing ? 20 : 24)
                     .id("patchHeader")
                 if engine.permissionBlocksForm {
                     Notice(.warning, "Allow GPTK Patcher Tool in Privacy & Security > App Management so it can change \(engine.crossOverURL?.deletingPathExtension().lastPathComponent ?? "CrossOver").",
@@ -56,7 +67,7 @@ struct ContentView: View {
         .padding(.horizontal, margin)
         // The first screen is centred in the window, so its margins differ.
         .padding(.top, engine.destination == nil ? 34 : 8)
-        .padding(.bottom, engine.destination == nil ? 32 : 24)
+        .padding(.bottom, bottomInset)
         .fixedSize(horizontal: false, vertical: true)
     }
 
@@ -220,7 +231,7 @@ struct ContentView: View {
                 Notice(.warning, instructions)
             }
         }
-        if hasNotices { stack.padding(.top, 20) }
+        if hasNotices { stack.padding(.top, actionSpacing) }
     }
 
     // MARK: Form
@@ -240,11 +251,11 @@ struct ContentView: View {
             }
             .padding(.top, 24)
 
-            actionBar.padding(.top, 16)
+            actionBar.padding(.top, actionSpacing)
             notices
 
-            if !engine.forNotProton, !engine.patchedApps.isEmpty {
-                Divider().padding(.top, 20).padding(.bottom, 12)
+            if showsPatchedList {
+                Divider().padding(.top, actionSpacing).padding(.bottom, disclosureSpacing)
                 patchedList
             }
         }

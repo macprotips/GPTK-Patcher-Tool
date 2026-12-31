@@ -79,7 +79,7 @@ struct CrossOverSection: View {
             VStack(spacing: 0) {
                 appRow
                 if !engine.forNotProton {
-                    Divider().padding(.leading, 14)
+                    Divider().padding(.horizontal, RowMetrics.padding)
                     FormRow {
                         RowText(title: "Mode", detail: engine.mode == .copy
                                 ? "Makes a patched copy. This CrossOver stays as it is."
@@ -95,7 +95,7 @@ struct CrossOverSection: View {
                         .fixedSize()
                     }
                     if engine.mode == .copy {
-                        Divider().padding(.leading, 14)
+                        Divider().padding(.horizontal, RowMetrics.padding)
                         FormRow {
                             RowText(title: "Save to", detail: destination)
                         } trailing: {

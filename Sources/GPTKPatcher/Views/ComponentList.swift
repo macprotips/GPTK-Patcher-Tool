@@ -75,10 +75,12 @@ private struct ComponentTile<Choices: View>: View {
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
-                        .frame(minHeight: 15)
-                        .padding(.top, 3)
+                        // Reserve two caption lines so a version note doesn't move the menus.
+                        .frame(minHeight: 26, alignment: .top)
+                        .padding(.top, 4)
                 }
                 .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .padding(.horizontal, 8)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -107,12 +109,12 @@ private struct ComponentTile<Choices: View>: View {
             }
             .controlSize(.regular)
             .frame(minWidth: 0, maxWidth: .infinity, minHeight: 21)
-            .padding(.top, 13)
+            .padding(.horizontal, 12)
+            .padding(.top, 12)
         }
         .disabled(engine.isBusy)
-        .padding(.horizontal, 9)
         .padding(.top, 16)
-        .padding(.bottom, 13)
+        .padding(.bottom, 14)
         .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
         .modifier(BoxChrome(isError: failed, cornerRadius: 12))
         .overlay {
