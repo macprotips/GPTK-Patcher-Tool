@@ -27,9 +27,22 @@ struct ContentView: View {
             } else {
                 header
                     .padding(.bottom, 24)
+                    .id("patchHeader")
+                if engine.permissionBlocksForm {
+                    Notice(.warning, "Allow GPTK Patcher Tool in Privacy & Security > App Management so it can change \(engine.crossOverURL?.deletingPathExtension().lastPathComponent ?? "CrossOver").",
+                           symbol: "lock.fill") {
+                        Button("Open Privacy Settings", action: PatchEngine.openAppManagementSettings)
+                    }
+                    .padding(.bottom, 20)
+                }
                 Group {
                     switch engine.phase {
-                    case .idle, .cancelled: form
+                    case .idle, .cancelled:
+                        form
+                            .disabled(engine.permissionBlocksForm)
+                            .allowsHitTesting(!engine.permissionBlocksForm)
+                            .saturation(engine.permissionBlocksForm ? 0 : 1)
+                            .opacity(engine.permissionBlocksForm ? 0.55 : 1)
                     case .running(let step): progress(step)
                     case .done(let url): success(url)
                     case .failed(let failure): failed(failure)
@@ -47,19 +60,24 @@ struct ContentView: View {
     }
 
     var body: some View {
-        ScrollView(.vertical) {
-            page
-                .background(GeometryReader { proxy in
-                    Color.clear.onChange(of: proxy.size.height, initial: true) { _, height in contentHeight = height }
-                })
+        ScrollViewReader { scroll in
+            ScrollView(.vertical) {
+                page
+                    .background(GeometryReader { proxy in
+                        Color.clear.onChange(of: proxy.size.height, initial: true) { _, height in contentHeight = height }
+                    })
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .onChange(of: engine.permissionBlocksForm) { _, blocked in
+                if blocked { scroll.scrollTo("patchHeader", anchor: .top) }
+            }
         }
-        .scrollBounceBehavior(.basedOnSize)
         .frame(width: width)
         .dropDestination(for: URL.self) { urls, _ in
             engine.receive(urls) > 0
         } isTargeted: { windowTargeted = $0 }
         .overlay {
-            if windowTargeted && !engine.isBusy {
+            if windowTargeted && !engine.isBusy && !engine.permissionBlocksForm {
                 RoundedRectangle(cornerRadius: 12)
                     .strokeBorder(Color.accentColor, lineWidth: 2)
                     .padding(4)
@@ -125,7 +143,7 @@ struct ContentView: View {
             if isChoosing {
                 Button(engine.forNotProton ? "Patching NotProton" : "Patching CrossOver") { engine.destination = nil }
                     .buttonStyle(.link)
-                    .disabled(engine.isBusy)
+                    .disabled(engine.isBusy || engine.permissionBlocksForm)
                     .help("Choose between CrossOver and NotProton")
             }
         }
@@ -209,13 +227,6 @@ struct ContentView: View {
     private var form: some View {
         VStack(alignment: .leading, spacing: 0) {
             CrossOverSection(engine: engine, destination: destinationText, chooseFolder: chooseFolder)
-            if engine.needsAppManagement {
-                Notice(.warning, "Allow GPTK Patcher Tool in Privacy & Security > App Management so it can change \(engine.crossOverURL?.deletingPathExtension().lastPathComponent ?? "CrossOver").",
-                       symbol: "lock.fill") {
-                    Button("Open Privacy Settings", action: PatchEngine.openAppManagementSettings)
-                }
-                .padding(.top, 12)
-            }
 
             VStack(alignment: .leading, spacing: 8) {
                 HStack(alignment: .firstTextBaseline, spacing: 4) {
@@ -228,13 +239,13 @@ struct ContentView: View {
             }
             .padding(.top, 24)
 
+            actionBar.padding(.top, 16)
             notices
 
             if !engine.forNotProton, !engine.patchedApps.isEmpty {
-                patchedList.padding(.top, 24)
+                Divider().padding(.vertical, 20)
+                patchedList
             }
-
-            actionBar
         }
     }
 
@@ -244,7 +255,7 @@ struct ContentView: View {
     }
 
     /// How many patched copies show before the list scrolls.
-    private var patchedRows: Int { min(engine.patchedApps.count, hasNotices ? 1 : 3) }
+    private var patchedRows: Int { min(engine.patchedApps.count, hasNotices || engine.permissionBlocksForm ? 1 : 3) }
 
     private var patchedList: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -272,7 +283,7 @@ struct ContentView: View {
     }
 
     private var actionBar: some View {
-        Footer(margin: margin) {
+        HStack(spacing: 10) {
             whatChangesLink
             Spacer()
             if engine.offersKosmicKrisp { KosmicKrispButton(engine: engine) }

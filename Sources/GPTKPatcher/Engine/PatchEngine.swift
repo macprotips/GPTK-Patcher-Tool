@@ -139,6 +139,9 @@ final class PatchEngine {
 
     /// macOS won't let this app change the selected CrossOver until App Management is on for it.
     var needsAppManagement = false
+    var permissionBlocksForm: Bool {
+        destination != nil && needsAppManagement && (phase == .idle || phase == .cancelled)
+    }
 
     // MARK: Custom D3DMetal paths
 

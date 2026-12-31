@@ -13,7 +13,7 @@ extension PatchEngine {
     /// Imports each file in turn, and says so when none can be used.
     @discardableResult
     func receive(_ urls: [URL], afterWaiting: Bool = false) -> Int {
-        guard !isBusy, !isQuittingCrossOver, unpacking == nil else { return 0 }
+        guard !permissionBlocksForm, !isBusy, !isQuittingCrossOver, unpacking == nil else { return 0 }
         if !afterWaiting { unpackError = nil }
         // A file dropped on a result screen starts a new patch.
         switch phase {
@@ -43,7 +43,7 @@ extension PatchEngine {
     /// Sends a file to the component it belongs to.
     @discardableResult
     func route(_ url: URL) -> Bool {
-        guard !isRunning, !isCancelling else { return false }
+        guard !permissionBlocksForm, !isRunning, !isCancelling else { return false }
         switch url.pathExtension.lowercased() {
         case "app":
             if forNotProton { return false }

@@ -95,9 +95,12 @@ extension StabilityTests {
              "moltenVKBuild": "standard", "environment": {}}
             """.utf8).write(to: patched.appendingPathComponent(PatchedAppRegistry.receiptPath))
         engine.patchedApps.insert(try XCTUnwrap(PatchedAppRegistry.read(patched)), at: 0)
-        let states: [(String, Phase)] = [("no-layers", .idle), ("ready", .idle), ("with-builds", .idle), ("override", .idle), ("signing", .running(.signing)), ("error", .failed(failure)), ("success", .done(patched)), ("first-launch", .idle)]
+        let states: [(String, Phase)] = [("no-layers", .idle), ("permission", .idle), ("ready", .idle),
+            ("with-builds", .idle), ("override", .idle), ("signing", .running(.signing)),
+            ("error", .failed(failure)), ("success", .done(patched)), ("first-launch", .idle)]
         for (name, phase) in states {
             engine.phase = phase
+            engine.needsAppManagement = name == "permission"
             if name == "no-layers" { engine.selectedToolkit = nil }
             if name == "ready" { engine.selectedToolkit = kit }
             if name == "with-builds" {
@@ -116,7 +119,7 @@ extension StabilityTests {
                 let size = view.fittingSize
                 XCTAssertEqual(size.width, 720)
                 // Has to fit a 13-inch Mac at 1440x900, which leaves about 847 points.
-XCTAssertLessThan(size.height, 840, "\(name) exceeds a typical laptop display height")
+                XCTAssertLessThan(size.height, 840, "\(name) exceeds a typical laptop display height")
                 view.frame = NSRect(origin: .zero, size: size)
                 let window = NSWindow(contentRect: view.bounds, styleMask: .borderless, backing: .buffered, defer: false)
                 window.appearance = view.appearance
@@ -163,6 +166,27 @@ XCTAssertLessThan(size.height, 840, "\(name) exceeds a typical laptop display he
         XCTAssertFalse(engine.isImporting)
         engine.patch()
         XCTAssertEqual(engine.phase, .running(.installing))
+    }
+
+    @MainActor func testPermissionNoticeBlocksInputsUntilAccessIsRechecked() throws {
+        let (app, kit) = try fixture()
+        let engine = PatchEngine(bottles: [])
+        engine.destination = .crossOver
+        engine.setCrossOver(app.url)
+        engine.selectedToolkit = kit
+        engine.needsAppManagement = true
+        for phase in [Phase.idle, .cancelled] {
+            engine.phase = phase
+            XCTAssertTrue(engine.permissionBlocksForm)
+            XCTAssertFalse(engine.isReady)
+            XCTAssertEqual(engine.receive([app.url]), 0)
+            XCTAssertFalse(engine.route(app.url))
+            XCTAssertEqual(engine.phase, phase)
+        }
+        engine.phase = .idle
+        engine.refreshAppManagement()
+        XCTAssertFalse(engine.permissionBlocksForm)
+        XCTAssertTrue(engine.route(app.url))
     }
 
     @MainActor func testOnlyAnInPlacePatchPointsAtAppManagement() {
