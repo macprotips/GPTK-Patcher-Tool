@@ -74,7 +74,7 @@ extension StabilityTests {
     }
 
     @MainActor
-    func testGraphicsTilesFitOneRowAndKeepLongWarningsReadable() throws {
+    func testGraphicsListFitsFourRowsAndKeepsLongWarningsReadable() throws {
         let (app, kit) = try fixture()
         let engine = PatchEngine(bottles: [])
         engine.setCrossOver(app.url)
@@ -87,7 +87,7 @@ extension StabilityTests {
             NSHostingView(rootView: ComponentList(engine: engine).frame(width: 648)).fittingSize
         }
         let idle = size()
-        XCTAssertTrue((140...185).contains(idle.height), "Four tiles should fit in one row: \(idle)")
+        XCTAssertEqual(idle.height, 4 * 52 + 3, accuracy: 1, "Four rows with three dividers")
         engine.selectedDXVK = dxvk
         engine.selectedMoltenVK = MoltenVKBuild(name: String(repeating: "custom", count: 8), version: "1.4.3",
                                                path: root, architectures: ["arm64"], importedAt: Date())
@@ -122,11 +122,11 @@ extension StabilityTests {
         XCTAssertEqual(height(), idle, accuracy: 1)
         engine.selectMoltenVK(MoltenVKBuild(name: "Detroit", version: "1.4.2", path: root,
                                              architectures: ["x86_64"], importedAt: Date()))
-        XCTAssertEqual(height() - idle, 13, accuracy: 1, "Detroit’s name should fit on one extra line")
+        XCTAssertEqual(height(), idle, accuracy: 1, "The Vulkan version and game name should fit on one line")
     }
 
     @MainActor
-    func testOnlyBlockingGraphicsConflictsAppearUnderTheTiles() throws {
+    func testOnlyBlockingGraphicsConflictsAppearUnderTheList() throws {
         let (app, _) = try fixture()
         let engine = PatchEngine(bottles: [])
         engine.crossOver = app

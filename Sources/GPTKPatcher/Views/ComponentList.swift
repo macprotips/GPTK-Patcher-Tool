@@ -6,13 +6,17 @@ struct ComponentList: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 12) {
-                ToolkitTile(engine: engine)
-                DXMTTile(engine: engine)
-                DXVKTile(engine: engine)
-                VulkanTile(engine: engine)
+            VStack(spacing: 0) {
+                ToolkitRow(engine: engine)
+                divider
+                DXMTRow(engine: engine)
+                divider
+                DXVKRow(engine: engine)
+                divider
+                VulkanRow(engine: engine)
             }
-            .fixedSize(horizontal: false, vertical: true)
+            .modifier(BoxChrome())
+            .disabled(engine.isBusy)
 
             if let issue = engine.graphicsBlocker {
                 CaptionWarning("Can’t patch. \(issue)", tint: .red).textSelection(.enabled)
@@ -22,6 +26,10 @@ struct ComponentList: View {
             fileError("DXVK", engine.dxvkStatus, dismiss: engine.dismissDXVKError)
             fileError("Vulkan", engine.vulkanStatus, dismiss: engine.dismissVulkanError)
         }
+    }
+
+    private var divider: some View {
+        Divider().padding(.leading, RowMetrics.textInset).padding(.trailing, RowMetrics.padding)
     }
 
     @ViewBuilder private func fileError(_ layer: String, _ status: DropStatus, dismiss: @escaping () -> Void) -> some View {
@@ -35,93 +43,49 @@ struct ComponentList: View {
     }
 }
 
-private struct ComponentTile<Choices: View>: View {
-    @Bindable var engine: PatchEngine
+private struct ComponentRow<Choices: View>: View {
     let name: String
     var beta = false
     var glyphText: String?
     var glyphSymbol: String?
     let choice: String?
     let detail: String
-    let status: DropStatus
     var importing = false
     let hasBuilds: Bool
     let addTitle: String
     let onAdd: () -> Void
     @ViewBuilder let choices: () -> Choices
 
-    private var failed: Bool {
-        if case .failed = status { return true }
-        return false
-    }
-
     var body: some View {
-        VStack(spacing: 0) {
-            Button(action: onAdd) {
-                VStack(spacing: 0) {
-                    TileGlyph(text: glyphText, symbol: glyphSymbol, active: choice != nil, size: 38)
-                        .padding(.bottom, 10)
-                    HStack(spacing: 5) {
-                        Text(name)
-                            .font(.system(size: 12, weight: .semibold))
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.9)
-                            .layoutPriority(1)
+        FormRow(onTap: onAdd, hint: "Add a \(name) build") {
+            HStack(spacing: RowMetrics.iconGap) {
+                TileGlyph(text: glyphText, symbol: glyphSymbol, active: choice != nil, size: RowMetrics.iconSize)
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text(name).font(.body.weight(.medium))
                         if beta { BetaTag() }
                     }
-                    .frame(height: 16)
                     Text(detail)
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
-                        // Reserve two caption lines so a version note doesn't move the menus.
-                        .frame(minHeight: 26, alignment: .top)
-                        .padding(.top, 4)
-                }
-                .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                .padding(.horizontal, 8)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .help("Add a \(name) build")
-            .accessibilityLabel("Add a \(name) build")
-            .accessibilityValue(detail)
-            .modifier(PointingHandOnHover(enabled: !engine.isBusy))
-
-            Group {
-                if importing {
-                    ProgressView().controlSize(.small).accessibilityLabel("Adding to the library")
-                } else if hasBuilds {
-                    Menu {
-                        choices()
-                    } label: {
-                        Text(choice?.shortened(to: 15) ?? "Unchanged").lineLimit(1).truncationMode(.middle)
-                    }
-                    .help(choice ?? "Choose a \(name) build, or add one")
-                    .accessibilityLabel(name)
-                    .accessibilityValue(choice ?? "Unchanged")
-                } else {
-                    Button("Add…", action: onAdd)
-                        .help(addTitle)
-                        .accessibilityLabel(addTitle)
                 }
             }
-            .controlSize(.regular)
-            .frame(minWidth: 0, maxWidth: .infinity, minHeight: 21)
-            .padding(.horizontal, 12)
-            .padding(.top, 12)
-        }
-        .disabled(engine.isBusy)
-        .padding(.top, 16)
-        .padding(.bottom, 14)
-        .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
-        .modifier(BoxChrome(isError: failed, cornerRadius: 12))
-        .overlay {
-            if choice != nil && !failed {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(Color.accentColor.opacity(0.82), lineWidth: 1.5)
-                    .allowsHitTesting(false)
+        } trailing: {
+            if importing {
+                ProgressView().controlSize(.small).accessibilityLabel("Adding to the library")
+            } else if hasBuilds {
+                Menu {
+                    choices()
+                } label: {
+                    Text(choice?.shortened() ?? "Unchanged")
+                }
+                .fixedSize()
+                .help(choice ?? "Choose a \(name) build, or add one")
+                .accessibilityLabel(name)
+                .accessibilityValue(choice ?? "Unchanged")
+            } else {
+                Button(addTitle, action: onAdd)
             }
         }
         .accessibilityElement(children: .contain)
@@ -130,18 +94,19 @@ private struct ComponentTile<Choices: View>: View {
     }
 }
 
-/// The menu shows the choice. The caption keeps the current version and any important differences.
+/// Show the installed and selected versions together, including builds that share a version.
 private func detailLine(now: String?, next: String? = nil, installed: Bool? = nil, note: String? = nil, purpose: String) -> String {
-    var lines: [String] = []
-    if let now {
-        lines.append("Current \(now)")
-        if let next {
-            if installed ?? (now == next) { lines.append("Already installed") }
-            else if now == next { lines.append("Different build") }
-        }
+    var change: String?
+    switch (now, next) {
+    case let (now?, next?) where installed ?? (now == next): change = "Current \(now) · Already installed"
+    case let (now?, next?) where now == next: change = "Current \(now) · Different build"
+    case let (now?, next?): change = "Current \(now) → \(next)"
+    case let (now?, nil): change = "Current \(now)"
+    case let (nil, next?): change = "Installs \(next)"
+    case (nil, nil): change = nil
     }
-    if let note { lines.append(note) }
-    return lines.isEmpty ? purpose : lines.joined(separator: "\n")
+    let parts = [change, note].compactMap { $0 }
+    return parts.isEmpty ? purpose : parts.joined(separator: " · ")
 }
 
 private func openPanel(_ message: String, types: [UTType] = [], folders: Bool = false) -> URL? {
@@ -153,13 +118,12 @@ private func openPanel(_ message: String, types: [UTType] = [], folders: Bool = 
     return panel.runModal() == .OK ? panel.url : nil
 }
 
-private struct ToolkitTile: View {
+private struct ToolkitRow: View {
     @Bindable var engine: PatchEngine
 
     var body: some View {
-        ComponentTile(engine: engine, name: "Game Porting Toolkit", glyphSymbol: "gamecontroller.fill",
+        ComponentRow(name: "Game Porting Toolkit", glyphSymbol: "gamecontroller.fill",
                      choice: engine.selectedToolkit?.displayName, detail: detail,
-                     status: engine.toolkitStatus,
                      importing: engine.importingImage != nil,
                      hasBuilds: !engine.toolkits.isEmpty, addTitle: "Add Toolkit…", onAdd: add) {
             Picker("Toolkit", selection: Binding(get: { engine.selectedToolkit },
@@ -184,11 +148,10 @@ private struct ToolkitTile: View {
         var notes: [String] = []
         if engine.toolkits.isEmpty { notes.append("Drop Apple's toolkit .dmg here") }
         if let kit = engine.selectedToolkit, let next, next != current {
-            if next != "D3DMetal \(kit.version)" { notes.append("Installs \(next)") }
             if engine.toolkitIsOlder { notes.append("Older version") }
             else if let os = kit.requiredOS { notes.append("macOS \(os)+") }
         }
-        return detailLine(now: current, next: next, note: notes.isEmpty ? nil : notes.joined(separator: "\n"),
+        return detailLine(now: current, next: next, note: notes.isEmpty ? nil : notes.joined(separator: " · "),
                           purpose: "Apple's D3DMetal, for DirectX 11 and 12")
     }
 
@@ -197,16 +160,15 @@ private struct ToolkitTile: View {
     }
 }
 
-private struct DXMTTile: View {
+private struct DXMTRow: View {
     @Bindable var engine: PatchEngine
 
     var body: some View {
-        ComponentTile(engine: engine, name: "DXMT", beta: true, glyphText: "DX\nMT",
+        ComponentRow(name: "DXMT", beta: true, glyphText: "DX\nMT",
                      choice: engine.selectedDXMT?.displayName,
                      detail: engine.dxmtBuilds.isEmpty && engine.installedDXMT == nil ? "Drop a DXMT release here"
                          : detailLine(now: engine.installedDXMT, next: engine.selectedDXMT?.version,
                                       note: engine.dxmtBuilds.isEmpty ? "Drop a DXMT release here" : engine.dxmtIsOlder ? "Older version" : nil, purpose: "DirectX 10 and 11 on Metal"),
-                     status: engine.dxmtStatus,
                      importing: engine.importingDXMT != nil,
                      hasBuilds: !engine.dxmtBuilds.isEmpty, addTitle: "Add DXMT Release…", onAdd: add) {
             Picker("DXMT", selection: Binding(get: { engine.selectedDXMT },
@@ -230,13 +192,12 @@ private struct DXMTTile: View {
     }
 }
 
-private struct DXVKTile: View {
+private struct DXVKRow: View {
     @Bindable var engine: PatchEngine
 
     var body: some View {
-        ComponentTile(engine: engine, name: "DXVK", beta: true, glyphText: "DX\nVK",
+        ComponentRow(name: "DXVK", beta: true, glyphText: "DX\nVK",
                      choice: engine.selectedDXVK?.displayName, detail: detail,
-                     status: engine.dxvkStatus,
                      importing: engine.importingDXVK != nil,
                      hasBuilds: !engine.dxvkBuilds.isEmpty, addTitle: "Add DXVK Release…", onAdd: add) {
             Picker("DXVK", selection: Binding(get: { engine.selectedDXVK },
@@ -278,7 +239,7 @@ private struct DXVKTile: View {
 }
 
 /// MoltenVK and KosmicKrisp in one menu, since a CrossOver uses one Vulkan driver.
-private struct VulkanTile: View {
+private struct VulkanRow: View {
     @Bindable var engine: PatchEngine
 
     enum Choice: Hashable {
@@ -287,10 +248,9 @@ private struct VulkanTile: View {
     }
 
     var body: some View {
-        ComponentTile(engine: engine, name: "Vulkan", beta: true, glyphText: "VK",
+        ComponentRow(name: "Vulkan", beta: true, glyphText: "VK",
                      choice: engine.selectedMoltenVK?.displayName ?? engine.selectedKosmicKrisp?.displayName,
                      detail: detail,
-                     status: engine.vulkanStatus,
                      importing: engine.importingVulkan != nil,
                      hasBuilds: true, addTitle: "Add MoltenVK Build…", onAdd: addEither) {
             Picker("Vulkan driver", selection: selection) {
@@ -324,22 +284,18 @@ private struct VulkanTile: View {
     private var detail: String {
         var notes: [String] = []
         if let build = engine.selectedKosmicKrisp {
-            if let version = KosmicKrispLibrary.version(in: build.name) { notes.append(version) }
             if engine.forNotProton { notes.append("Turned on per game") }
             else if engine.crossOver?.hasARM64Wine == true, !build.architectures.contains("arm64") {
                 notes.append("Intel bottles only")
             }
         } else if let build = engine.selectedMoltenVK {
-            if let version = build.version, engine.installedVulkan != "MoltenVK \(version)" {
-                notes.append("Installs MoltenVK \(version)")
-            }
             if let games = build.catalogue?.games {
                 notes.append("For " + games.components(separatedBy: " · ").formatted(.list(type: .and)))
             }
         }
         let next = engine.selectedMoltenVK.map { "MoltenVK \($0.version ?? $0.displayName)" } ?? engine.selectedKosmicKrisp?.displayName
         return detailLine(now: engine.installedVulkan, next: next, installed: engine.vulkanIsInstalled,
-                          note: notes.isEmpty ? nil : notes.joined(separator: "\n"), purpose: "The driver for Vulkan games and DXVK")
+                          note: notes.isEmpty ? nil : notes.joined(separator: " · "), purpose: "The driver for Vulkan games and DXVK")
     }
 
     private var selection: Binding<Choice?> {

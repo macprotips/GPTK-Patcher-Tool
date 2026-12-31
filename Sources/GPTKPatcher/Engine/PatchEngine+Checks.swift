@@ -14,7 +14,7 @@ extension PatchEngine {
 
     private var toolkitImportFailed: Bool { if case .failed = toolkitStatus { return true } else { return false } }
 
-    /// Keep the button and the explanation below the tiles in sync.
+    /// Keep the button and the explanation below the graphics list in sync.
     var graphicsBlocker: String? {
         compatibilityIssue ?? vulkanIssue ?? dxvkIssue
     }
