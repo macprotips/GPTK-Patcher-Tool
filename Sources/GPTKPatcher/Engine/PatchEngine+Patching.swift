@@ -107,6 +107,12 @@ extension PatchEngine {
         }
     }
 
+    /// The result can be a new copy, while the input still points at the original.
+    var finishedCrossOver: PatchedApp? {
+        guard !forNotProton, case .done(let url) = phase else { return nil }
+        return patchedApps.first { $0.id == url.path }
+    }
+
     private func finishPatch(_ request: PatchRequest, at url: URL) {
         PatchedAppRegistry.remember(url)
         refreshPatchedApps()

@@ -3,6 +3,32 @@ import XCTest
 
 /// Graphics settings, app-wide and for one bottle.
 extension StabilityTests {
+    @MainActor
+    func testFinishScreenSettingsFollowThePatchedCopy() throws {
+        let (source, kit) = try fixture()
+        let before = try Data(contentsOf: source.globalConfig)
+        let result = try PatchJob(request: request(source, kit, graphics: GraphicsSettings()), log: { _ in }).run()
+        let engine = PatchEngine(bottles: [])
+        engine.destination = .crossOver
+        engine.crossOver = source
+        engine.patchedApps = [try XCTUnwrap(PatchedAppRegistry.read(result))]
+        engine.phase = .done(result)
+        let app = try XCTUnwrap(engine.finishedCrossOver)
+        let saved = GraphicsOptions.load(from: app.globalConfig)
+        var options = saved
+        options.fpsEnabled = true
+        options.fpsValue = 30
+        options.hud = true
+        options.metal4 = .on
+        try AppSettings.apply(options.changes(from: saved), to: CrossOverBundle(url: app.url))
+        XCTAssertEqual(GraphicsOptions.load(from: app.globalConfig), options)
+        XCTAssertEqual(try Data(contentsOf: source.globalConfig), before)
+        try assertSigned(result)
+
+        engine.destination = .notProton
+        XCTAssertNil(engine.finishedCrossOver)
+    }
+
     func testBottleConversionLockProtectsSettingsResetAndRollback() throws {
         let (app, kit) = try fixture()
         let conf = try write("[Bottle]\nWineArch=win64\n[EnvironmentVariables]\nD3DMETAL_FRAMEWORK_PATH=/stale\n",

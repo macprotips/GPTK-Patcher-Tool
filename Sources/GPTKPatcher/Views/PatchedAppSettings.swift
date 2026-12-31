@@ -1,7 +1,6 @@
 import SwiftUI
 
-/// The settings of one patched CrossOver, opened from the gear in the patched list: for all its
-/// bottles, or for one bottle that overrides them.
+/// Graphics settings for a patched CrossOver or one of its bottles.
 struct PatchedAppSettings: View {
     let app: PatchedApp
 
@@ -207,7 +206,15 @@ struct PatchedAppSettings: View {
 
     private var footer: some View {
         HStack(spacing: 10) {
-            if error == nil, applied, !isDirty {
+            if busy {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.small)
+                    Text(quitting ? "Quitting…" : saving ? "Applying…" : "Checking…")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .accessibilityElement(children: .combine)
+            } else if error == nil, applied, !isDirty {
                 // Only the mark is green, since green text is hard to read.
                 Text("\(Text(Image(systemName: "checkmark.circle.fill")).foregroundStyle(.green)) Applied")
                     .font(.caption)
@@ -330,6 +337,8 @@ struct PatchedAppSettings: View {
     }
 
     private func apply(reset: Bool = false) {
+        error = nil
+        applied = false
         resetAfterQuit = reset
         refreshRunning {
             if running != nil { promptQuitToApply = true } else { write(reset: reset) }

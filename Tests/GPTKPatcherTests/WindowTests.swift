@@ -94,6 +94,7 @@ extension StabilityTests {
              "sourceCrossOverVersion": "26.2", "gptkD3DMetalVersion": "4.0b2", "dxmtVersion": "0.80",
              "moltenVKBuild": "standard", "environment": {}}
             """.utf8).write(to: patched.appendingPathComponent(PatchedAppRegistry.receiptPath))
+        engine.patchedApps.insert(try XCTUnwrap(PatchedAppRegistry.read(patched)), at: 0)
         let states: [(String, Phase)] = [("ready", .idle), ("with-builds", .idle), ("override", .idle), ("signing", .running(.signing)), ("error", .failed(failure)), ("success", .done(patched)), ("first-launch", .idle)]
         for (name, phase) in states {
             engine.phase = phase

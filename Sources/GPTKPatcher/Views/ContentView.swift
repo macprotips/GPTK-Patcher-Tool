@@ -6,6 +6,7 @@ struct ContentView: View {
     var loadsData = true
     @State private var contentHeight: CGFloat = 0
     @State private var showLog = false
+    @State private var showGraphicsSettings = false
     @State private var confirmQuit = false
     @State private var showWhatChanges = false
     @State private var showSupportNotice = false
@@ -393,6 +394,13 @@ struct ContentView: View {
                         .textSelection(.enabled)
                 }
                 Spacer(minLength: 8)
+                if let app = engine.finishedCrossOver {
+                    Button("Graphics Settings…", systemImage: "gearshape") { showGraphicsSettings.toggle() }
+                        .help("Set the frame rate cap, Metal Performance HUD and Metal 4")
+                        .popover(isPresented: $showGraphicsSettings, arrowEdge: .top) {
+                            PatchedAppSettings(app: app)
+                        }
+                }
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 12)
