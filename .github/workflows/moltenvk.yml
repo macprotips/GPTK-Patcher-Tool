@@ -24,7 +24,7 @@ jobs:
       matrix:
         profile: [standard, doometernal]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Record the toolchain
         run: |
@@ -52,7 +52,7 @@ jobs:
           zip -r -q "$RUNNER_TEMP/MoltenVK-${{ matrix.profile }}-${{ inputs.ref }}.zip" \
             "MoltenVK-${{ matrix.profile }}-${{ inputs.ref }}"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: MoltenVK-${{ matrix.profile }}-${{ inputs.ref }}
           path: ${{ runner.temp }}/MoltenVK-${{ matrix.profile }}-${{ inputs.ref }}.zip
