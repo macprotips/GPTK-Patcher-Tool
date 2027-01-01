@@ -13,7 +13,6 @@ enum BottleEnv {
         try discover(app: app).filter { !$0.managed }
     }
 
-    /// Every bottle CrossOver and CrossOver Preview would find, from the same settings they read.
     static func discover(app: CrossOverBundle? = nil,
                          environment: [String: String] = ProcessInfo.processInfo.environment,
                          home: URL = FileManager.default.homeDirectoryForCurrentUser,
@@ -51,8 +50,7 @@ enum BottleEnv {
         return bottles
     }
 
-    /// The folders in a colon-separated search path, with variables expanded as CrossOver does
-    /// but without a shell. One that can't be resolved is skipped.
+    /// Expand known variables without invoking a shell. Skip unresolved paths.
     private static func folders(in searchPath: String, app: CrossOverBundle?, environment: [String: String], home: URL) -> [URL] {
         var path = searchPath.replacingOccurrences(of: "${HOME}", with: home.path)
             .replacingOccurrences(of: "${USER}", with: environment["USER"] ?? NSUserName())

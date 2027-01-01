@@ -1,48 +1,61 @@
 import SwiftUI
 
 struct WhatChangesPopover: View {
-    let mode: PatchMode
-    var forNotProton = false
+    let engine: PatchEngine
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("What patching does").font(.headline)
-            if forNotProton {
-                notProton
+            if engine.hasSomethingToInstall {
+                ForEach(changes, id: \.self) { bullet($0) }
+                Text("A patched CrossOver is not supported by CodeWeavers.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(.top, 4)
             } else {
-                crossOver
+                Text("Choose a graphics layer to see what will change.").font(.callout)
             }
-            Text("A patched CrossOver is not supported by CodeWeavers.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .padding(.top, 4)
         }
         .padding(20)
         .frame(width: 380)
     }
 
-    @ViewBuilder private var notProton: some View {
-        bullet("Patches the CrossOver NotProton copies from, then updates NotProton's own copy and keeps NotProton's changes there.")
-        bullet("Replaces D3DMetal with the toolkit's, keeping the original.")
-        bullet("Replaces DXMT, DXVK or MoltenVK when you choose a build, keeping the original. MoltenVK games get the launch options they need, and Steam restarts first, with your OK, if it is open.")
-        bullet("Adds KosmicKrisp when you choose it. Turn it on for each game with the KosmicKrisp button.")
-        bullet("Adds the file DLSS games look for. Turn DLSS on per game in NotProton's panel in Steam.")
-        bullet("Signs the patched app so macOS opens it.")
-        bullet("On NotProton's ARM64 versions, D3DMetal needs NotProton 1.3.1 or later and GPTK 4 beta 4 or later.")
-        bullet("Choose the graphics backend in NotProton for each game. CrossOver's bottle settings don't apply there.")
-    }
-
-    @ViewBuilder private var crossOver: some View {
-        if mode == .copy {
-            bullet("Makes a copy of CrossOver.app. On APFS it takes almost no extra space.")
+    var changes: [String] {
+        guard engine.hasSomethingToInstall else { return [] }
+        var items: [String] = []
+        if engine.forNotProton {
+            items.append("Patches CrossOver in place, then updates NotProton’s copy and preserves its customizations.")
         } else {
-            bullet("Patches CrossOver.app in place.")
+            items.append(engine.mode == .copy
+                ? "Creates a patched copy and leaves the original CrossOver unchanged."
+                : "Patches the selected CrossOver in place.")
         }
-        bullet("Replaces D3DMetal with the toolkit's, keeping the original.")
-        bullet("Adds the file DLSS games look for when the toolkit provides MetalFX. Your CrossOver DLSS settings stay as they are.")
-        bullet("Replaces MoltenVK, DXMT or DXVK when you choose a build, keeping the original. MoltenVK games get the settings they need.")
-        bullet("Adds KosmicKrisp instead of MoltenVK when you choose it. Every Vulkan and DXVK game then uses it, and choosing MoltenVK again takes it out.")
-        bullet("Signs the patched app so macOS opens it.")
+        if let toolkit = engine.selectedToolkit {
+            items.append("Installs D3DMetal from \(toolkit.displayName) and keeps the original.")
+            let providesDLSS = ["x86_64", "aarch64"].contains { arch in
+                FileSafety.exists(toolkit.lib.appendingPathComponent("wine/\(arch)-windows/nvngx-on-metalfx.dll"))
+            }
+            if providesDLSS {
+                items.append(engine.forNotProton
+                    ? "Includes the MetalFX files for DLSS. Enable DLSS per game in NotProton."
+                    : "Includes the MetalFX files for DLSS. CrossOver controls whether DLSS is enabled.")
+            }
+        }
+        if let dxmt = engine.selectedDXMT {
+            items.append("Installs \(dxmt.displayName) and keeps the original DXMT files.")
+        }
+        if let dxvk = engine.selectedDXVK {
+            items.append("Installs \(dxvk.displayName) and keeps the original DXVK files.")
+        }
+        if engine.removingKosmicKrisp {
+            items.append("Removes KosmicKrisp and switches back to MoltenVK.")
+        } else if let driver = engine.selectedKosmicKrisp {
+            items.append("Installs \(driver.displayName) alongside MoltenVK. " + (engine.forNotProton
+                ? "Enable it per game in NotProton."
+                : "Supported bottles use KosmicKrisp. Other bottles keep using MoltenVK."))
+        }
+        items.append("Signs the patched app locally.")
+        return items
     }
 
     private func bullet(_ text: String) -> some View {
@@ -67,7 +80,6 @@ struct LogSheet: View {
                     .padding(12)
                     .frame(maxWidth: .infinity, minHeight: 240, alignment: .topLeading)
             }
-            // Opens on the newest line and follows it.
             .defaultScrollAnchor(.bottom)
             .frame(height: 240)
             .modifier(BoxChrome())
@@ -82,7 +94,6 @@ struct LogSheet: View {
     }
 }
 
-/// Shown once. What Changes keeps the same information.
 struct SupportNoticeSheet: View {
     let onContinue: () -> Void
     @Environment(\.dismiss) private var dismiss
@@ -103,7 +114,10 @@ struct SupportNoticeSheet: View {
                 HStack {
                     Spacer()
                     Button("Quit") { NSApp.terminate(nil) }
-                    Button("Continue") { onContinue(); dismiss() }
+                    Button("Continue") {
+                        onContinue()
+                        dismiss()
+                    }
                         .keyboardShortcut(.defaultAction)
                         .buttonStyle(.borderedProminent)
                 }

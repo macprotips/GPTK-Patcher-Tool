@@ -36,7 +36,7 @@ CrossOver. This tool patches that CrossOver and the same files in the runner. Ho
 runner, the lock it takes and what it stays away from were worked out by reading NotProton's
 source. None of that source is included here, and NotProton does not support a patched runner.
 
-## The MoltenVK builds
+## Standalone MoltenVK builds
 
 [MoltenVK](https://github.com/KhronosGroup/MoltenVK) is the Khronos Group's, Apache-2.0, and it
 translates Vulkan to Metal. `scripts/build-moltenvk.sh` builds it with small changes, none of
@@ -70,20 +70,17 @@ capabilities to start one game and still lack the flag another needs.
 
 ## What ships inside the app
 
-The app packages one MoltenVK library, built by `scripts/build-moltenvk.sh standard` from Khronos'
-source with squidbus's changes described above. Apache-2.0 allows that; the licence and a notice
-naming the upstream commit, the modifications and the SDK it was built against ship beside the
-library inside the app bundle, in Contents/Resources/MoltenVK. It is not an official MoltenVK
-build and the Khronos Group does not support it.
+The patcher keeps CrossOver’s existing MoltenVK driver. The standalone builds described above
+are separate from the app.
 
-It also packages the [Khronos Vulkan loader](https://github.com/KhronosGroup/Vulkan-Loader),
+The app packages the [Khronos Vulkan loader](https://github.com/KhronosGroup/Vulkan-Loader),
 Apache-2.0, built unmodified by `scripts/build-vulkan-loader.sh`, with its licence and a notice in
 Contents/Resources/KosmicKrisp. Beside it are two small programs of this project's own:
 `kosmickrisp/switch.c`, which Wine loads in place of MoltenVK and which hands it KosmicKrisp or
 MoltenVK, and `kosmickrisp/probe.c`, which checks a KosmicKrisp build when it is added.
 
-Nothing else is redistributed. Apple's toolkit, DXMT, DXVK and KosmicKrisp releases and the
-Detroit build stay with their own projects and you supply them yourself.
+Nothing else is redistributed. Apple's toolkit, DXMT, DXVK and KosmicKrisp releases
+stay with their own projects and you supply them yourself.
 
 ## This project
 

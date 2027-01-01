@@ -1,8 +1,6 @@
 import Foundation
 
-/// Checks CrossOver's signature before a patch, and signs the changed app on this Mac after it.
 enum AppSigning {
-    /// Signs an app this tool patched again, for one that macOS no longer opens.
     static func repair(_ bundle: CrossOverBundle, token: CancellationToken? = nil, log: (String) -> Void) throws {
         guard bundle.hasPatchBackup else {
             throw PatchError.io("Launch repair is only for an app previously patched by GPTK Patcher Tool. Use a fresh CodeWeavers download for an unrecognized app.")

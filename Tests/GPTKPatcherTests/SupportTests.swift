@@ -1,7 +1,6 @@
 import XCTest
 @testable import GPTKPatcher
 
-/// Commands, backups, locks and download marks.
 extension StabilityTests {
     func testFileBackupRestoresContentsPermissionsAndAbsentFiles() throws {
         let existing = try write("old", "existing")
@@ -54,5 +53,22 @@ extension StabilityTests {
         let token = CancellationToken()
         DispatchQueue.global().asyncAfter(deadline: .now() + 0.1) { token.cancel() }
         XCTAssertThrowsError(try Shell.check("/bin/sleep", ["20"], token: token)) { XCTAssertTrue($0 is CancellationError) }
+    }
+
+    func testMachORejectsIncompleteSliceTablesAnd32BitHeaders() throws {
+        let file = root.appendingPathComponent("library")
+        for (format, stride) in [(UInt8(0xbe), 20), (UInt8(0xbf), 32)] {
+            var data = Data([0xca, 0xfe, 0xba, format, 0, 0, 0, 2])
+            for cpu in [UInt8(7), UInt8(12)] {
+                data.append(contentsOf: [1, 0, 0, cpu])
+                data.append(Data(count: stride - 4))
+            }
+            try data.write(to: file)
+            XCTAssertEqual(MachO.architectures(of: file), ["x86_64", "arm64"])
+            try data.dropLast().write(to: file)
+            XCTAssertTrue(MachO.architectures(of: file).isEmpty)
+        }
+        try Data([0xce, 0xfa, 0xed, 0xfe, 7, 0, 0, 1]).write(to: file)
+        XCTAssertTrue(MachO.architectures(of: file).isEmpty)
     }
 }

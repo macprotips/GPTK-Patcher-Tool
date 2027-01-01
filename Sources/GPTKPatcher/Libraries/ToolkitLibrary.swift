@@ -1,6 +1,5 @@
 import Foundation
 
-/// A Game Porting Toolkit in the library.
 struct Toolkit: Identifiable, Hashable, Sendable {
     let version: String
     let lib: URL
@@ -16,13 +15,19 @@ struct Toolkit: Identifiable, Hashable, Sendable {
         return Self.compatibilityIssue(version: disk.version ?? version, minimumOS: disk.minimumOS ?? minimumOS)
     }
 
-    /// The minimum macOS, raised for the two betas whose README asks for more than they declare.
+    private static func osComponents(_ version: String) -> [Int]? {
+        let fields = version.split(separator: ".", omittingEmptySubsequences: false)
+        let values = fields.compactMap { Int($0) }
+        guard (1...3).contains(fields.count), values.count == fields.count,
+              values.allSatisfy({ $0 >= 0 }) else { return nil }
+        return values + Array(repeating: 0, count: 3 - values.count)
+    }
+
+    /// Some GPTK betas require a newer macOS than their frameworks declare.
     static func requiredOS(version: String, declared: String?) -> String? {
         guard ["4.0b3", "4.0b4"].contains(version) else { return declared }
         guard let declared else { return "15.0" }
-        let parts = declared.split(separator: ".", omittingEmptySubsequences: false)
-        guard (1...3).contains(parts.count), parts.allSatisfy({ (Int($0) ?? -1) >= 0 }),
-              let major = Int(parts[0]), major < 15 else { return declared }
+        guard let major = osComponents(declared)?.first, major < 15 else { return declared }
         return "15.0"
     }
 
@@ -41,22 +46,18 @@ struct Toolkit: Identifiable, Hashable, Sendable {
                                    appleSilicon: Bool = Toolkit.appleSilicon) -> String? {
         guard appleSilicon else { return "GPTK requires a Mac with Apple silicon." }
         guard let minimumOS = requiredOS(version: version, declared: minimumOS) else { return nil }
-        let parts = minimumOS.split(separator: ".", omittingEmptySubsequences: false).map { Int($0) }
-        guard (1...3).contains(parts.count), parts.allSatisfy({ $0 != nil && $0! >= 0 }) else {
+        guard let required = osComponents(minimumOS) else {
             return "GPTK \(version) has an unreadable minimum macOS version. Import the disk image again."
         }
-        let required = parts.map { $0! } + Array(repeating: 0, count: 3 - parts.count)
         let current = [running.majorVersion, running.minorVersion, running.patchVersion]
         guard current.lexicographicallyPrecedes(required) else { return nil }
         return "GPTK \(version) requires macOS \(minimumOS) or later. This Mac runs macOS \(running.majorVersion).\(running.minorVersion). Choose a compatible toolkit before patching."
     }
 }
 
-/// Imported toolkits, by version. Each folder holds the toolkit's `external/` and `wine/` folders.
 enum ToolkitLibrary {
     static let directory = BuildLibrary.directory("Toolkits")
     static let manifestName = "toolkit.json"
-    /// Apple's licence and read-me, kept with the toolkit they came with.
     static let documentsFolder = "Apple Toolkit Documents"
 
     private struct Manifest: Codable {

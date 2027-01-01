@@ -1,14 +1,13 @@
 import Foundation
 
-/// Running a patch: where it goes, what needs confirming first, and how it ends.
 extension PatchEngine {
-    /// The name a duplicate gets, numbered when it is taken so nothing is ever replaced.
+    /// Number duplicates to preserve existing copies.
     var outputName: String {
         let component = hasSomethingToInstall
-            ? PatchJob.components(gptk: selectedToolkit?.version, dxmt: selectedDXMT?.version,
-                                  moltenVK: selectedMoltenVK.map { $0.version },
-                                  dxvk: selectedDXVK?.displayName, kosmicKrisp: selectedKosmicKrisp?.displayName,
-                                  games: PatchJob.games(moltenVKBuild: selectedMoltenVK?.name))
+            ? PatchReceipt.components(
+                gptk: selectedToolkit?.version, dxmt: selectedDXMT?.version, dxvk: selectedDXVK?.displayName,
+                kosmicKrisp: removingKosmicKrisp ? "Without KosmicKrisp" : selectedKosmicKrisp?.displayName
+            )
             : "GPTK …"
         let base = "\(crossOver?.name ?? "CrossOver") (\(component))"
         var candidate = base + ".app"
@@ -26,7 +25,6 @@ extension PatchEngine {
         startPatch(approved: nil)
     }
 
-    /// Quits CrossOver and everything running from it, then patches again.
     func quitCrossOverAndPatch() {
         guard let crossOver, mode == .inPlace, !isBusy, !isQuittingCrossOver else { return }
         isQuittingCrossOver = true
@@ -46,7 +44,6 @@ extension PatchEngine {
         }
     }
 
-    /// Back to the form, then patches again if nothing stands in the way.
     func retry() {
         reset()
         patch()
@@ -76,7 +73,7 @@ extension PatchEngine {
             DispatchQueue.main.async { if self.isRunning { self.phase = .running(step) } }
         }
         let request = PatchRequest(
-            crossOver: crossOver, toolkit: selectedToolkit, dxmt: selectedDXMT, moltenVK: selectedMoltenVK,
+            crossOver: crossOver, toolkit: selectedToolkit, dxmt: selectedDXMT, removeKosmicKrisp: removingKosmicKrisp,
             dxvk: selectedDXVK, kosmicKrisp: selectedKosmicKrisp, kosmicKrispEverywhere: !forNotProton,
             mode: mode, moveToApplications: !forNotProton,
             destination: mode == .inPlace ? crossOver.url : outputURL,
@@ -119,11 +116,7 @@ extension PatchEngine {
         phase = .done(url)
         if request.mode == .inPlace { setCrossOver(url) }
         if notProtonIsBehind { syncNotProton(approved: request.approvedRunners) }
-        // With Steam open, the finish screen asks before closing it to add launch options.
-        if forNotProton, let build = request.moltenVK?.catalogue, Steam.running.isEmpty,
-           !steamGames(for: build).isEmpty, !moltenVKIsSetUp(for: build) {
-            setUpMoltenVK(for: build)
-        }
+        removingKosmicKrisp = false
     }
 
     func cancel() {

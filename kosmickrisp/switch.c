@@ -1,6 +1,4 @@
-// Wine looks for libMoltenVK.dylib in its own folder first. This library goes there and passes Wine
-// on to KosmicKrisp when KOSMICKRISP=1, and otherwise to CrossOver's MoltenVK.
-// Build: clang -dynamiclib -arch x86_64 -arch arm64 switch.c -o libMoltenVK.dylib
+// Wine loads this switch before CrossOver’s MoltenVK. KOSMICKRISP=1 opts into the alternate driver.
 #include <dlfcn.h>
 #include <limits.h>
 #include <stdio.h>

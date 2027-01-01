@@ -6,9 +6,7 @@ struct ContentView: View {
     var loadsData = true
     @State private var contentHeight: CGFloat = 0
     @State private var showLog = false
-    @State private var showGraphicsSettings = false
     @AppStorage("patchedVersionsExpanded") private var patchedVersionsExpanded = false
-    @State private var confirmQuit = false
     @State private var showWhatChanges = false
     @State private var showSupportNotice = false
     @State private var showFrameworkOverrides = false
@@ -55,9 +53,12 @@ struct ContentView: View {
                             .allowsHitTesting(!engine.permissionBlocksForm)
                             .saturation(engine.permissionBlocksForm ? 0 : 1)
                             .opacity(engine.permissionBlocksForm ? 0.55 : 1)
-                    case .running(let step): progress(step)
-                    case .done(let url): success(url)
-                    case .failed(let failure): failed(failure)
+                    case .running(let step):
+                        PatchProgressView(engine: engine, current: step, margin: margin, showLog: $showLog)
+                    case .done(let url):
+                        PatchSuccessView(engine: engine, url: url, margin: margin, showLog: $showLog)
+                    case .failed(let failure):
+                        PatchFailureView(engine: engine, failure: failure, margin: margin, showLog: $showLog)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .top)
@@ -65,7 +66,6 @@ struct ContentView: View {
             }
         }
         .padding(.horizontal, margin)
-        // The first screen is centred in the window, so its margins differ.
         .padding(.top, engine.destination == nil ? 34 : 8)
         .padding(.bottom, bottomInset)
         .fixedSize(horizontal: false, vertical: true)
@@ -126,7 +126,6 @@ struct ContentView: View {
             engine.refreshToolkits()
             engine.refreshDXMT()
             engine.refreshDXVK()
-            engine.refreshMoltenVK()
             engine.refreshKosmicKrisp()
             engine.refreshNotProton()
             engine.selectNotProtonsCrossOver()
@@ -146,7 +145,6 @@ struct ContentView: View {
 
     private var header: some View {
         HStack(alignment: .center, spacing: 8) {
-            // Greyed out while a patch runs, so the title stays where it is.
             BackButton { backAction?() }
                 .disabled(engine.isBusy || engine.isQuittingCrossOver || backAction == nil)
             Text("GPTK Patcher Tool")
@@ -162,7 +160,6 @@ struct ContentView: View {
         .accessibilityElement(children: .contain)
     }
 
-    /// Where the back arrow goes. There is none while a patch runs, which has Cancel instead.
     private var backAction: (() -> Void)? {
         switch engine.phase {
         case .idle, .cancelled: return { engine.destination = nil }
@@ -171,7 +168,6 @@ struct ContentView: View {
         }
     }
 
-    /// The form is on screen.
     private var isChoosing: Bool {
         switch engine.phase {
         case .idle, .cancelled: return true
@@ -192,7 +188,6 @@ struct ContentView: View {
         return engine.frameworkOverrides.filter { $0.versionSelection && !seen.contains($0.id) }.map(\.id)
     }
 
-    /// Notices that affect the whole patch.
     @ViewBuilder private var notices: some View {
         let stack = VStack(spacing: 8) {
             if !pathOverrides.isEmpty {
@@ -200,7 +195,10 @@ struct ContentView: View {
                        ? "A bottle loads D3DMetal from its own path, which may fail after switching it to ARM64 or Intel."
                        : "A bottle or game loads D3DMetal from its own path, not the one you patch in.")
                        + (engine.overrideBlocksPatch ? " Review it to continue." : "")) {
-                    Button("Review…") { engine.frameworkResetMessage = nil; showFrameworkOverrides = true }
+                    Button("Review…") {
+                        engine.frameworkResetMessage = nil
+                        showFrameworkOverrides = true
+                    }
                 }
             } else if !unseenGPTK3Selections.isEmpty {
                 Notice(.info, "A bottle is set to use GPTK 3 in CrossOver's Graphics settings, so it won't use the toolkit you patch in.") {
@@ -261,7 +259,6 @@ struct ContentView: View {
         }
     }
 
-    /// Enough is chosen to name the duplicate.
     private var showsPlannedOutput: Bool {
         engine.mode == .copy && engine.crossOver != nil && engine.hasSomethingToInstall
     }
@@ -344,216 +341,8 @@ struct ContentView: View {
         }
         .buttonStyle(.link)
         .font(.callout)
-        .popover(isPresented: $showWhatChanges, arrowEdge: .top) { WhatChangesPopover(mode: engine.mode, forNotProton: engine.forNotProton) }
+        .popover(isPresented: $showWhatChanges, arrowEdge: .top) { WhatChangesPopover(engine: engine) }
     }
-
-    // MARK: Running
-
-    private func progress(_ current: PatchStep) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text(engine.isCancelling ? "Cancelling and restoring files…" : engine.forNotProton ? "Patching NotProton…" : "Patching CrossOver…")
-                .font(.headline)
-                .padding(.bottom, 20)
-            VStack(alignment: .leading, spacing: 12) {
-                ForEach(PatchStep.allCases, id: \.self) { step in
-                    HStack(spacing: 10) {
-                        Group {
-                            if step.rawValue < current.rawValue {
-                                Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-                            } else if step == current {
-                                ProgressView().controlSize(.small)
-                            } else {
-                                Image(systemName: "circle").foregroundStyle(.quaternary)
-                            }
-                        }
-                        .frame(width: 18, height: 18)
-                        Text(step.title(for: engine.mode))
-                            .foregroundStyle(step.rawValue <= current.rawValue ? .primary : .secondary)
-                    }
-                    .accessibilityElement(children: .combine)
-                    .accessibilityValue(step.rawValue < current.rawValue ? "done" : step == current ? "in progress" : "pending")
-                }
-            }
-            Footer(margin: margin) {
-                Text(engine.logLines.last ?? "")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                Spacer()
-                Button("Details…") { showLog = true }
-                Button("Cancel", action: engine.cancel)
-                    .keyboardShortcut(.cancelAction)
-                    .disabled(engine.isCancelling)
-            }
-        }
-    }
-
-    // MARK: Done
-
-    private func success(_ url: URL) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            // CrossOver is patched, but NotProton's games use its own copy.
-            let behind = engine.forNotProton && engine.notProtonIsBehind && !engine.notProtonUpdating
-            ResultHeader(symbol: behind ? "exclamationmark.triangle.fill" : "checkmark.circle.fill", tint: behind ? .orange : .green,
-                         title: behind ? "NotProton isn't updated yet"
-                             : engine.forNotProton ? "NotProton patched successfully" : "CrossOver patched successfully",
-                         detail: successDetail(url))
-                .padding(.bottom, 30)
-
-            patchedAppBox(url)
-
-            if let build = engine.selectedMoltenVK?.catalogue, engine.forNotProton || build.setup != nil {
-                SetupNote(engine: engine, build: build).padding(.top, 20)
-            }
-            if engine.forNotProton, engine.selectedKosmicKrisp != nil {
-                KosmicKrispSetupNote(engine: engine).padding(.top, 20)
-            }
-
-            Footer(margin: margin) {
-                Button("Details…") { showLog = true }
-                Spacer()
-                if engine.offersKosmicKrisp { KosmicKrispButton(engine: engine) }
-                if engine.forNotProton { D3DMetalOptionsButton(engine: engine) }
-                nextButton(url)
-                Button("Done", action: engine.reset)
-                    .keyboardShortcut(.cancelAction)
-                    .disabled(engine.isBusy)
-            }
-        }
-    }
-
-    /// The patched app, then each component in it.
-    private func patchedAppBox(_ url: URL) -> some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 12) {
-                AppIcon(app: url, size: 38)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(url.deletingPathExtension().lastPathComponent)
-                        .font(.body.weight(.medium))
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                    Text(url.deletingLastPathComponent().tildePath)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                        .textSelection(.enabled)
-                }
-                Spacer(minLength: 8)
-                if let app = engine.finishedCrossOver {
-                    Button("Graphics Settings…", systemImage: "gearshape") { showGraphicsSettings.toggle() }
-                        .help("Set the frame rate cap, Metal Performance HUD and Metal 4")
-                        .popover(isPresented: $showGraphicsSettings, arrowEdge: .top) {
-                            PatchedAppSettings(app: app)
-                        }
-                }
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 12)
-
-            ForEach(PatchedAppRegistry.components(at: url), id: \.name) { item in
-                Divider().padding(.leading, 14)
-                HStack(spacing: 10) {
-                    Image(systemName: "checkmark.circle.fill")
-                        .font(.system(size: 12))
-                        .foregroundStyle(.green)
-                    Text(item.name)
-                    Spacer(minLength: 12)
-                    Text(item.detail)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
-                .font(.subheadline)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 9)
-                .accessibilityElement(children: .combine)
-            }
-        }
-        .modifier(BoxChrome())
-    }
-
-    /// The default button: what there is to do next.
-    @ViewBuilder private func nextButton(_ url: URL) -> some View {
-        if engine.notProtonUpdating {
-            ProgressView().controlSize(.small)
-        } else if engine.notProtonIsBehind {
-            Button("Try Again", action: engine.updateNotProton)
-                .keyboardShortcut(.defaultAction)
-                .buttonStyle(.borderedProminent)
-        } else if engine.forNotProton {
-            if let steam = NSWorkspace.shared.urlForApplication(withBundleIdentifier: Steam.bundleIdentifier) {
-                Button("Open Steam") { NSWorkspace.shared.open(steam) }
-                    .keyboardShortcut(.defaultAction)
-                    .buttonStyle(.borderedProminent)
-            }
-        } else {
-            Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
-            Button("Open CrossOver") { NSWorkspace.shared.open(url) }
-                .keyboardShortcut(.defaultAction)
-                .buttonStyle(.borderedProminent)
-        }
-    }
-
-    private func successDetail(_ url: URL) -> String {
-        guard engine.forNotProton else {
-            return engine.mode == .copy
-                ? "Open it like any other app. Your original CrossOver was not changed."
-                : "The original files are kept inside CrossOver."
-        }
-        if engine.notProtonUpdating { return "Updating NotProton's copy…" }
-        if engine.notProtonIsBehind {
-            return engine.notProtonUpdateError ?? "NotProton's copy has not been updated yet."
-        }
-        return "NotProton's copy is updated. Games use it from their next launch."
-    }
-
-    // MARK: Failed
-
-    private func failed(_ failure: Failure) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            ResultHeader(symbol: "exclamationmark.triangle.fill", tint: .orange, title: failure.title, detail: nil)
-                .padding(.bottom, 16)
-            ScrollView {
-                Text(failure.message)
-                    .font(.callout)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .frame(maxHeight: 150)
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(.leading, 44)
-            Footer(margin: margin) {
-                Button("Details…") { showLog = true }
-                Spacer()
-                if failure.needsPermission {
-                    Button("Open Privacy Settings", action: PatchEngine.openAppManagementSettings)
-                }
-                if !failure.canQuit {
-                    Button("Try Again", action: engine.retry)
-                        .keyboardShortcut(.defaultAction)
-                        .buttonStyle(.borderedProminent)
-                } else if engine.isQuittingCrossOver {
-                    ProgressView().controlSize(.small)
-                    Text("Quitting…").foregroundStyle(.secondary)
-                } else {
-                    Button("Try Again", action: engine.retry)
-                    Button("Quit All and Patch") { confirmQuit = true }
-                        .keyboardShortcut(.defaultAction)
-                        .buttonStyle(.borderedProminent)
-                        .confirmationDialog("Quit \(engine.crossOver?.url.lastPathComponent ?? "CrossOver") and its Wine processes?", isPresented: $confirmQuit, titleVisibility: .visible) {
-                            Button("Quit All and Patch", role: .destructive, action: engine.quitCrossOverAndPatch)
-                        } message: {
-                            Text("Windows Steam and games running from this copy will close. Programs that stay open will be forced to quit. Unsaved progress will be lost.")
-                        }
-                }
-            }
-        }
-    }
-
-    // MARK: Helpers
 
     private func chooseFolder() {
         let panel = NSOpenPanel()

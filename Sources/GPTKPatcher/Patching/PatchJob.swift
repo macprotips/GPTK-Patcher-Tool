@@ -1,7 +1,6 @@
 import Foundation
 
-/// Patches a duplicate of CrossOver, or the app itself. Everything is checked before anything
-/// changes, stock files are kept, and a failure part-way puts back what was there.
+/// Shared GUI and CLI patch transaction with rollback on failure or cancellation.
 struct PatchJob {
     static var toolVersion: String {
         guard Bundle.main.bundleIdentifier == "com.macprotips.CrossOverGPTKPatcher" else { return "development" }
@@ -21,7 +20,7 @@ struct PatchJob {
         self.token = token
     }
 
-    /// What a run has changed so far, for undoing it.
+    /// Rollback state for one patch.
     final class Changes {
         let backup: FileBackup
         var createdCopy: URL?
@@ -32,12 +31,11 @@ struct PatchJob {
         init() throws { backup = try FileBackup() }
     }
 
-    /// Runs the whole job and returns the patched app.
     func run() throws -> URL {
         let lock = try OperationLock()
         defer { lock.unlock() }
-        // CrossOver's own bottle locks, held to the end so a bottle conversion can't run alongside.
-        let writesSettings = request.graphics.assignments.contains { $0.value != nil } || request.moltenVK != nil
+        // Hold the bottle locks through rollback to prevent concurrent conversion.
+        let writesSettings = request.graphics.assignments.contains { $0.value != nil }
         let bottleLocks = try writesSettings ? request.bottles.map { try BottleConfigLock(config: $0.conf) } : []
         defer { withExtendedLifetime(bottleLocks) {} }
         let changes = try Changes()
@@ -95,7 +93,7 @@ struct PatchJob {
 
         onStep(.installing)
         try token.checkpoint()
-        // Starts from the last patch's receipt, so what this one leaves alone stays recorded.
+        // Preserve receipt entries for unchanged layers.
         var receipt = previous ?? PatchReceipt(tool: "", date: Date(), sourceCrossOver: "", sourceCrossOverVersion: "",
                                                environment: [:])
         receipt.stockD3DMetalVersion = receipt.stockD3DMetalVersion ?? source.installedD3DMetalVersion
@@ -108,8 +106,7 @@ struct PatchJob {
 
         onStep(.finalizing)
         try token.checkpoint()
-        var settings = request.graphics
-        if installed.moltenVK, let build = request.moltenVK { settings.moltenVK = build.settings }
+        let settings = request.graphics
         receipt.environment = settings.assignments.reduce(into: [:]) { $0[$1.key] = $1.value }
         try FileSafety.requireContained(app.receiptURL, in: app.url)
         try changes.backup.capture(app.receiptURL)
@@ -126,109 +123,27 @@ struct PatchJob {
         changes.restoreToolkit = nil
 
         let final = moveToApplications(request.mode == .inPlace ? source.url : request.destination)
-        // Wine fails to start while its loader folders point at an app that has moved.
         let cleared = WineTemp.removeBroken()
         if cleared > 0 { log("Cleared \(cleared) stale Wine loader folder(s) left from an earlier location.") }
-        log("Done. \(final.lastPathComponent) now carries \(installed.names.joined(separator: " and ")).")
+        if !installed.names.isEmpty {
+            log("Done. \(final.lastPathComponent) now carries \(installed.names.joined(separator: " and ")).")
+        } else if installed.kosmicKrispRemoved {
+            log("Done. \(final.lastPathComponent) now uses its existing MoltenVK driver.")
+        } else {
+            log("Done. No graphics layers were installed.")
+        }
         return final
-    }
-
-    // MARK: Checks
-
-    private func checkComponents(for source: CrossOverBundle, previous: PatchReceipt?) throws {
-        guard request.toolkit != nil || request.dxmt != nil || request.moltenVK != nil
-                || request.dxvk != nil || request.kosmicKrisp != nil else {
-            throw PatchError.io("Nothing to install: choose a Game Porting Toolkit, DXMT, DXVK or a Vulkan driver.")
-        }
-        if let build = request.kosmicKrisp, let issue = source.kosmicKrispIssue(build) { throw PatchError.io(issue) }
-        if let build = request.dxvk, !build.runsOnMoltenVK, request.kosmicKrisp == nil,
-           request.moltenVK != nil || !source.hasKosmicKrisp {
-            throw PatchError.io("\(build.displayName) needs KosmicKrisp, and this CrossOver would only have MoltenVK. Choose KosmicKrisp in the Vulkan menu too, or a DXVK 1.x build.")
-        }
-        if request.forNotProton {
-            try NotProton.requireReady(for: source, in: request.notProtonRunners)
-            // With GPTK left Unchanged, NotProton's copy still gets the app's own GPTK.
-            if request.toolkit == nil, previous?.gptkDirectory != nil {
-                try NotProton.checkToolkit(try source.gptkDirectory(), for: source, in: request.notProtonRunners, approved: request.approvedRunners)
-            }
-        }
-        if request.dxvk != nil || request.kosmicKrisp != nil,
-           request.dxvk?.needsFillModeNonSolid ?? source.dxvkNeedsFillModeNonSolid {
-            let hasFillMode = request.kosmicKrisp.map(\.runsDXVK2)
-                ?? (request.moltenVK == nil ? previous?.kosmicKrispRunsDXVK2 : nil)
-            if hasFillMode == false {
-                throw PatchError.io("\(request.dxvk?.displayName ?? "This CrossOver's DXVK") doesn't work with \(request.kosmicKrisp?.displayName ?? "the KosmicKrisp in it"). Use Gcenx's DXVK instead.")
-            }
-        }
-        // Without KosmicKrisp, a DXVK 2.x already in here has no driver to run on.
-        if request.moltenVK != nil, request.dxvk == nil, source.hasKosmicKrisp, source.hasDXVK2 {
-            throw PatchError.io("This CrossOver has DXVK 2.x or later, which needs KosmicKrisp. Choose a DXVK 1.x build too, or keep KosmicKrisp.")
-        }
-    }
-
-    /// The D3DMetal version of the chosen toolkit, or nil when GPTK is left alone.
-    private func checkToolkit(for source: CrossOverBundle) throws -> String? {
-        guard let toolkit = request.toolkit else {
-            log("No toolkit chosen; leaving this CrossOver's Game Porting Toolkit alone.")
-            return nil
-        }
-        try GPTKSource.validateLib(toolkit.lib)
-        guard FileSafety.isSafeComponent(toolkit.version) else { throw PatchError.notGPTK("invalid version") }
-        if let issue = toolkit.compatibilityIssue { throw PatchError.io(issue) }
-        if let issue = D3DMetalSafety.replacementIssue(toolkit.lib, replacing: try source.gptkDirectory(), approved: request.approvedDowngrade) {
-            throw PatchError.io(issue)
-        }
-        if request.forNotProton {
-            try NotProton.checkToolkit(toolkit.lib, for: source, in: request.notProtonRunners, approved: request.approvedRunners)
-        }
-        if let change = request.approvedDowngrade {
-            log("Confirmed GPTK downgrade from \(change.installed) to \(change.candidate).")
-        }
-        try requireBundledFramework(in: source)
-        let version = D3DMetalInfo.read(inLib: toolkit.lib).version ?? toolkit.version
-        log("Toolkit: GPTK \(toolkit.version) (D3DMetal \(version)) from the library")
-        guard FileSafety.isSafeComponent(version) else { throw PatchError.notGPTK("invalid D3DMetal version") }
-        if fm.fileExists(atPath: source.receiptURL.path) {
-            log("This CrossOver was patched before; the stock toolkit kept back then stays as the backup.")
-        } else if let stock = source.installedD3DMetalVersion, stock == version {
-            log("Note: this CrossOver already ships D3DMetal \(stock); it will carry the same build plus the nvngx aliases.")
-        }
-        return version
-    }
-
-    /// Stops when a custom path would load a different D3DMetal from the one being installed.
-    private func requireBundledFramework(in app: CrossOverBundle) throws {
-        var overrides = try D3DMetalOverrides.scan(app: app,
-            bottles: request.bottlesToInspect, forNotProton: request.forNotProton)
-        if !request.bottles.isEmpty, !request.forNotProton {
-            let chosen = try D3DMetalOverrides.scan(app: app, bottles: request.bottles, environment: [:])
-            overrides += chosen.filter { entry in !overrides.contains { $0.id == entry.id } }
-        }
-        let blocking = overrides.filter { $0.blocksPatch(keeping: request.keptOverrides) }
-        for entry in overrides where !entry.blocksPatch(keeping: request.keptOverrides) {
-            let key = entry.versionSelection ? D3DMetalOverrides.versionKey : D3DMetalOverrides.key
-            log("\(entry.label) retains \(key). Games may use a different D3DMetal version.")
-        }
-        if !blocking.isEmpty {
-            throw PatchError.io("A bottle or game loads D3DMetal from its own path, not the toolkit you chose. Review it before patching. Found in: "
-                + blocking.map { entry in
-                    "\(entry.label) (\(entry.config?.path ?? "launch environment"))"
-                        + (entry.compatibilityWarning.map { " " + $0 } ?? "")
-                }.joined(separator: "; "))
-        }
     }
 
     // MARK: Installing
 
     private struct Installed {
         var toolkit: InstalledToolkit?
-        var moltenVK = false
         var kosmicKrispRemoved = false
         var names: [String] = []
     }
 
-    /// Installs each chosen component and records it in the receipt. One that CrossOver has no
-    /// place for is skipped, and not recorded.
+    /// Record only installed components in the receipt.
     private func installComponents(in app: CrossOverBundle, toolkitVersion: String?, receipt: inout PatchReceipt,
                                    changes: Changes) throws -> Installed {
         var installed = Installed()
@@ -253,16 +168,6 @@ struct PatchJob {
             receipt.dxmtStock = app.relativePath(stock)
             installed.names.append(build.displayName)
         }
-        if let build = request.moltenVK {
-            let slots = try installMoltenVK(build, in: app, receipt: receipt, backup: changes.backup)
-            if !slots.isEmpty {
-                receipt.moltenVKBuild = build.name
-                receipt.moltenVKVersion = build.version
-                receipt.moltenVKSlots = slots
-                installed.moltenVK = true
-                installed.names.append("MoltenVK “\(build.name)”")
-            }
-        }
         // CrossOver's d3d10.dll belongs to DXVK 1.x, so it only fills in for builds of that.
         if let build = request.dxvk,
            let stock = try installLayer("DXVK", name: build.displayName, from: build.path, alreadyIn: receipt.dxvkBuild == build.name,
@@ -277,7 +182,7 @@ struct PatchJob {
             receipt.kosmicKrispBuild = build.name
             receipt.kosmicKrispRunsDXVK2 = build.runsDXVK2
             installed.names.append(build.displayName)
-        } else if request.moltenVK != nil, app.hasKosmicKrisp {
+        } else if request.removeKosmicKrisp {
             try removeKosmicKrisp(from: app, backup: changes.backup)
             receipt.kosmicKrispBuild = nil
             receipt.kosmicKrispRunsDXVK2 = nil
@@ -311,7 +216,7 @@ struct PatchJob {
             try FileSafety.requireContained(conf, in: app.url)
             try capture(conf)
             if try CXConfig.set(KosmicKrispLibrary.switchVariable, to: everyGame ? "1" : nil, in: conf) {
-                log(everyGame ? "Every game in this CrossOver now uses KosmicKrisp." : "Games use MoltenVK again.")
+                log(everyGame ? "KosmicKrisp is enabled for supported bottles." : "Games use MoltenVK again.")
             }
         }
         try removeForcedDLSS(in: app, backup: backup)
@@ -339,7 +244,6 @@ struct PatchJob {
 
     // MARK: Copying and moving
 
-    /// The app to patch: a new duplicate, or the source itself.
     private func prepareApp(from source: CrossOverBundle, changes: Changes) throws -> CrossOverBundle {
         guard request.mode == .copy else {
             log("Patching \(source.url.lastPathComponent) in place.")
@@ -397,8 +301,7 @@ struct PatchJob {
 
     static var downloadsFolder: URL { FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads") }
 
-    /// Moves an app patched where it was downloaded into Applications, as CrossOver itself offers to.
-    /// One anywhere else stays, since bottles store the app's path.
+    /// Only move downloads. Existing bottles may depend on the current app path.
     private func moveToApplications(_ app: URL) -> URL {
         guard request.mode == .inPlace, request.moveToApplications, FileSafety.contains(app, in: request.downloadsFolder) else { return app }
         let folder = app.deletingLastPathComponent().path

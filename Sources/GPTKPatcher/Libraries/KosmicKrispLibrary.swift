@@ -14,7 +14,7 @@ struct KosmicKrispBuild: Identifiable, Hashable, Sendable {
 
     /// The files for one architecture: the build's own folder, or the matching half added later.
     func folder(for arch: String) -> URL? {
-        if MoltenVKLibrary.architectures(of: driver).contains(arch) { return path }
+        if MachO.architectures(of: driver).contains(arch) { return path }
         let half = path.appendingPathComponent(arch, isDirectory: true)
         return KosmicKrispLibrary.isValid(half) ? half : nil
     }
@@ -24,12 +24,10 @@ struct KosmicKrispBuild: Identifiable, Hashable, Sendable {
     var menuTitle: String { name.lowercased().contains("maclauncher") ? "\(displayName), MacLauncher build" : displayName }
 }
 
-/// Imported builds of KosmicKrisp, LunarG's Vulkan driver for Apple silicon. Wine reaches it through
-/// the Vulkan loader and the switch in this app's Resources/KosmicKrisp folder.
+/// Imported Vulkan drivers, paired by release across architectures.
 enum KosmicKrispLibrary {
     static let driverName = "libvulkan_kosmickrisp.dylib"
     static let manifestName = "kosmickrisp.json"
-    /// The driver description the loader reads.
     static let icdName = "kosmickrisp_icd.json"
     static let loaderName = "libvulkan.1.dylib"
     static let probeName = "vulkan-probe"
@@ -44,8 +42,7 @@ enum KosmicKrispLibrary {
         name.range(of: #"\d+\.\d+(\.\d+)?(-devel)?"#, options: .regularExpression).map { String(name[$0]) }
     }
 
-    /// The Mesa version and git hash in the driver, "27.0.0-devel (git-738cc953de". The x86_64 and
-    /// arm64 files of one release have the same one.
+    /// The embedded Mesa version and git hash identify matching Intel and ARM64 builds.
     static func driverStamp(of driver: URL) -> String? {
         guard let data = try? Data(contentsOf: driver, options: .alwaysMapped) else { return nil }
         let marker = Data(" (git-".utf8)
@@ -66,7 +63,6 @@ enum KosmicKrispLibrary {
 
     static let directory = BuildLibrary.directory("KosmicKrisp")
 
-    /// The loader and the switch included with the app.
     static var bundled: URL? { Bundle.main.resourceURL?.appendingPathComponent("KosmicKrisp", isDirectory: true) }
 
     private struct Manifest: Codable {
@@ -95,13 +91,11 @@ enum KosmicKrispLibrary {
                          importedAt: manifest.importedAt, runsDXVK2: manifest.runsDXVK2)
     }
 
-    /// Adds a build from an archive, a folder or the driver itself, once it has started on this Mac.
     static func importBuild(_ source: URL, directory: URL = Self.directory, support: URL? = Self.bundled,
                             token: CancellationToken? = nil, log: (String) -> Void) throws -> KosmicKrispBuild {
         try BuildLibrary.withImportFolders(in: directory) { unpacked, staging in
             let driver = try locateDriver(in: source, unpackingInto: unpacked, token: token, log: log)
-            // Intel bottles load an x86_64 driver, and CrossOver Preview's ARM64 bottles an arm64 one.
-            let archs = MoltenVKLibrary.architectures(of: driver)
+            let archs = MachO.architectures(of: driver)
             guard archs.contains("x86_64") || archs.contains("arm64") else {
                 throw PatchError.io(archs.isEmpty
                     ? "\(driverName) is not a macOS library."
@@ -136,8 +130,7 @@ enum KosmicKrispLibrary {
         }
     }
 
-    /// Gcenx ships a file per architecture. Adds this half to the build in the library that has the
-    /// other half of the same release, or returns nil when there isn't one.
+    /// Pair separately distributed architectures only when their release identifiers match.
     private static func join(_ staging: URL, _ added: Manifest, stamp: String, in directory: URL,
                              log: (String) -> Void) throws -> KosmicKrispBuild? {
         let fm = FileManager.default
@@ -175,8 +168,7 @@ enum KosmicKrispLibrary {
         return found
     }
 
-    /// Starts the build on this Mac's GPU through the app's loader, as Wine will. Returns whether
-    /// upstream DXVK 2.x runs on it, or nil when the app has no probe.
+    /// Probe fillModeNonSolid on the local GPU. A missing probe leaves support unknown.
     private static func probe(_ folder: URL, arch: String, support: URL?, token: CancellationToken?, log: (String) -> Void) throws -> Bool? {
         let fm = FileManager.default
         guard let support, fm.isExecutableFile(atPath: support.appendingPathComponent(probeName).path) else { return nil }
@@ -201,8 +193,7 @@ enum KosmicKrispLibrary {
 
     static func remove(_ build: KosmicKrispBuild) throws { try BuildLibrary.remove(build.path, from: directory) }
 
-    /// The description the loader needs, with the Vulkan version the build's own one declares. The
-    /// loader withholds newer features from a driver it takes for Vulkan 1.0.
+    /// Preserve the declared API version so the loader exposes the right features.
     static func driverDescription(for folder: URL) -> Data {
         var api = "1.4.0"
         let fm = FileManager.default
@@ -224,10 +215,9 @@ enum KosmicKrispLibrary {
         guard let walker = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil,
                                                           options: [.skipsHiddenFiles]) else { return nil }
         let drivers = walker.compactMap { $0 as? URL }.filter { $0.lastPathComponent == driverName }
-        return drivers.first { MoltenVKLibrary.architectures(of: $0).contains("x86_64") } ?? drivers.first
+        return drivers.first { MachO.architectures(of: $0).contains("x86_64") } ?? drivers.first
     }
 
-    /// Libraries, their descriptions, game fixes and licences.
     private static func belongsToBuild(_ item: String) -> Bool {
         let lower = item.lowercased()
         return lower.hasSuffix(".dylib") || lower.hasSuffix(".json") || lower.hasSuffix(".conf")

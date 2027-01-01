@@ -1,6 +1,5 @@
 import Foundation
 
-/// The mark macOS puts on downloads.
 enum Quarantine {
     private static let name = "com.apple.quarantine"
 
@@ -46,7 +45,11 @@ enum Quarantine {
         guard FileManager.default.isDirectory(root) else { return count }
         var enumerationError: Error?
         guard let enumerator = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil,
-            errorHandler: { _, error in enumerationError = error; return false }) else {
+                errorHandler: { _, error in
+                    enumerationError = error
+                    return false
+                })
+        else {
             throw PatchError.io("Could not inspect files in \(root.path).")
         }
         for case let url as URL in enumerator { try clear(url) }

@@ -1,8 +1,6 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// The first screen: patch CrossOver, or the CrossOver NotProton uses. NotProton is greyed out until
-/// it is found or located.
 struct ChoiceView: View {
     @Bindable var engine: PatchEngine
 
@@ -23,7 +21,6 @@ struct ChoiceView: View {
             }
             .frame(maxWidth: 620)
 
-            // Files can be dropped here too.
             VStack(spacing: 8) {
                 if let error = engine.notProtonLocateError { Notice(.warning, error) }
                 TransferNotices(engine: engine)
@@ -89,7 +86,6 @@ struct ChoiceView: View {
     }
 }
 
-/// The square behind a choice, in accent under the pointer.
 private struct ChoiceTileStyle: ButtonStyle {
     @State private var hovering = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -97,7 +93,6 @@ private struct ChoiceTileStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .modifier(BoxChrome(targeted: hovering || configuration.isPressed, cornerRadius: 12))
-            // Sinks a little while held, like a pressed button.
             .scaleEffect(configuration.isPressed && !reduceMotion ? 0.97 : 1)
             .brightness(configuration.isPressed ? -0.03 : 0)
             .animation(.spring(response: 0.25, dampingFraction: 0.7), value: configuration.isPressed)

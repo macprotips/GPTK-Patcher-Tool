@@ -1,6 +1,5 @@
 import Foundation
 
-/// A DXMT build stored in the app's library.
 struct DXMTBuild: Identifiable, Hashable, Sendable {
     let version: String
     let path: URL
@@ -9,8 +8,7 @@ struct DXMTBuild: Identifiable, Hashable, Sendable {
     var displayName: String { "DXMT \(version)" }
 }
 
-/// Imported DXMT builds, by version. A release holds the same `x86_64-windows`, `i386-windows` and
-/// `x86_64-unix` folders CrossOver keeps in `lib/dxmt`.
+/// Mirror CrossOver’s lib/dxmt layout for each imported version.
 enum DXMTLibrary {
     static let directory = BuildLibrary.directory("DXMT")
     static let manifestName = "dxmt.json"
@@ -21,7 +19,6 @@ enum DXMTLibrary {
         var sourceName: String?
     }
 
-    /// Releases come as .tar.gz.
     static func looksLikeArchive(_ url: URL) -> Bool {
         let name = url.lastPathComponent.lowercased()
         return name.hasSuffix(".tar.gz") || name.hasSuffix(".tgz") || name.hasSuffix(".tar")
@@ -40,7 +37,6 @@ enum DXMTLibrary {
         .sorted { $0.version.compare($1.version, options: .numeric) == .orderedDescending }
     }
 
-    /// Adds a release archive, replacing one of the same version.
     static func importArchive(_ archive: URL, directory: URL = Self.directory, token: CancellationToken? = nil,
                               log: (String) -> Void) throws -> DXMTBuild {
         try BuildLibrary.withImportFolders(in: directory) { unpacked, _ in
@@ -66,8 +62,7 @@ enum DXMTLibrary {
 
     static func remove(_ build: DXMTBuild) throws { try BuildLibrary.remove(build.path, from: directory) }
 
-    /// Compares versions and the tags CrossOver's builds carry: "0.80" is older than
-    /// "0.80-477-gd7e6a00b", 477 changes later, and "0.81" is newer than both.
+    /// Compare the version and commit count in tags such as 0.80-477-gd7e6a00b.
     static func isOlder(_ version: String, than other: String) -> Bool {
         func numbers(_ tag: String) -> [Int] {
             tag.components(separatedBy: "-g")[0].split { ".-".contains($0) }.compactMap { Int($0) }

@@ -1,6 +1,5 @@
 import SwiftUI
 
-/// Passes files dropped on the app icon to the window, and finishes or undoes what is running before quitting.
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func application(_ application: NSApplication, open urls: [URL]) {
         Task { @MainActor in
@@ -13,8 +12,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         true
     }
 
-    /// Cancels a running patch first, which puts CrossOver back, and quits once that is done. A
-    /// launch option change is finished, since Steam was closed for it.
+    /// Wait for patch rollback or pending Steam edits before quitting.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         let engine = PatchEngine.shared
         var working: Bool { engine.isBusy || engine.launchOptionsBusy || OperationLock.isHeld }

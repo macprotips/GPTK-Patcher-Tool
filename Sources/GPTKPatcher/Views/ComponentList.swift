@@ -13,7 +13,7 @@ struct ComponentList: View {
                 divider
                 DXVKRow(engine: engine)
                 divider
-                VulkanRow(engine: engine)
+                KosmicKrispRow(engine: engine)
             }
             .modifier(BoxChrome())
             .disabled(engine.isBusy)
@@ -24,7 +24,7 @@ struct ComponentList: View {
             fileError("Game Porting Toolkit", engine.toolkitStatus, dismiss: engine.dismissToolkitError)
             fileError("DXMT", engine.dxmtStatus, dismiss: engine.dismissDXMTError)
             fileError("DXVK", engine.dxvkStatus, dismiss: engine.dismissDXVKError)
-            fileError("Vulkan", engine.vulkanStatus, dismiss: engine.dismissVulkanError)
+            fileError("KosmicKrisp", engine.vulkanStatus, dismiss: engine.dismissVulkanError)
         }
     }
 
@@ -197,20 +197,20 @@ private struct DXVKRow: View {
 
     var body: some View {
         ComponentRow(name: "DXVK", beta: true, glyphText: "DX\nVK",
-                     choice: engine.selectedDXVK?.displayName, detail: detail,
+                     choice: engine.selectedDXVK?.menuTitle, detail: detail,
                      importing: engine.importingDXVK != nil,
                      hasBuilds: !engine.dxvkBuilds.isEmpty, addTitle: "Add DXVK Release…", onAdd: add) {
             Picker("DXVK", selection: Binding(get: { engine.selectedDXVK },
                                               set: { if let b = $0 { engine.selectDXVK(b) } else { engine.clearDXVK() } })) {
                 Text("Unchanged").tag(DXVKBuild?.none)
-                ForEach(engine.dxvkBuilds) { Text($0.displayName).tag(Optional($0)) }
+                ForEach(engine.dxvkBuilds) { Text($0.menuTitle).tag(Optional($0)) }
             }
             .pickerStyle(.inline)
             .labelsHidden()
             Divider()
             Button("Add DXVK Release…", action: add)
             if let build = engine.selectedDXVK {
-                Button("Remove \(build.displayName) from Library", role: .destructive) { engine.removeDXVK(build) }
+                Button("Remove \(build.menuTitle) from Library", role: .destructive) { engine.removeDXVK(build) }
             }
         }
     }
@@ -238,91 +238,72 @@ private struct DXVKRow: View {
     }
 }
 
-/// MoltenVK and KosmicKrisp in one menu, since a CrossOver uses one Vulkan driver.
-private struct VulkanRow: View {
+private struct KosmicKrispRow: View {
     @Bindable var engine: PatchEngine
 
-    enum Choice: Hashable {
-        case moltenVK(MoltenVKBuild)
-        case kosmicKrisp(KosmicKrispBuild)
+    private enum Choice: Hashable {
+        case unchanged, remove, build(KosmicKrispBuild)
     }
 
     var body: some View {
-        ComponentRow(name: "Vulkan", beta: true, glyphText: "VK",
-                     choice: engine.selectedMoltenVK?.displayName ?? engine.selectedKosmicKrisp?.displayName,
-                     detail: detail,
-                     importing: engine.importingVulkan != nil,
-                     hasBuilds: true, addTitle: "Add MoltenVK Build…", onAdd: addEither) {
-            Picker("Vulkan driver", selection: selection) {
-                Text("Unchanged").tag(Choice?.none)
-                Section("MoltenVK") {
-                    ForEach(engine.moltenVKBuilds) { Text($0.menuTitle).tag(Optional(Choice.moltenVK($0))) }
-                }
-                if !engine.kosmicKrispBuilds.isEmpty {
-                    Section("KosmicKrisp") {
-                        ForEach(engine.kosmicKrispBuilds) { Text($0.menuTitle).tag(Optional(Choice.kosmicKrisp($0))) }
-                    }
+        ComponentRow(name: "KosmicKrisp", beta: true, glyphText: "KK",
+                     choice: engine.removingKosmicKrisp ? "Remove" : engine.selectedKosmicKrisp?.displayName,
+                     detail: detail, importing: engine.importingVulkan != nil,
+                     hasBuilds: true, addTitle: "Add KosmicKrisp Build…", onAdd: add) {
+            Picker("KosmicKrisp", selection: selection) {
+                Text("Unchanged").tag(Choice.unchanged)
+                ForEach(engine.kosmicKrispBuilds) { Text($0.menuTitle).tag(Choice.build($0)) }
+                if engine.canRemoveKosmicKrisp {
+                    Text("Remove KosmicKrisp").tag(Choice.remove)
                 }
             }
             .pickerStyle(.inline)
             .labelsHidden()
-            Divider()
-            Button("Add MoltenVK Build…") { add(kosmicKrisp: false) }
             if KosmicKrispLibrary.isSupported {
-                Button("Add KosmicKrisp Build…") { add(kosmicKrisp: true) }
-            }
-            if let build = engine.selectedMoltenVK {
-                if !build.isBuiltIn {
-                    Button("Remove \(build.displayName) from Library", role: .destructive) { engine.removeMoltenVK(build) }
+                Divider()
+                Button("Add KosmicKrisp Build…", action: add)
+                if let build = engine.selectedKosmicKrisp {
+                    Button("Remove \(build.displayName) from Library", role: .destructive) { engine.removeKosmicKrisp(build) }
                 }
-            } else if let build = engine.selectedKosmicKrisp {
-                Button("Remove \(build.displayName) from Library", role: .destructive) { engine.removeKosmicKrisp(build) }
             }
         }
+        .disabled(!KosmicKrispLibrary.isSupported && !engine.canRemoveKosmicKrisp)
     }
 
     private var detail: String {
-        var notes: [String] = []
+        if engine.removingKosmicKrisp { return "Switch back to the existing MoltenVK driver" }
+        if !KosmicKrispLibrary.isSupported { return "Requires macOS 26 or later" }
+        var note: String?
         if let build = engine.selectedKosmicKrisp {
-            if engine.forNotProton { notes.append("Turned on per game") }
-            else if engine.crossOver?.hasARM64Wine == true, !build.architectures.contains("arm64") {
-                notes.append("Intel bottles only")
-            }
-        } else if let build = engine.selectedMoltenVK {
-            if let games = build.catalogue?.games {
-                notes.append("For " + games.components(separatedBy: " · ").formatted(.list(type: .and)))
+            if engine.forNotProton { note = "Turned on per game" }
+            else if engine.crossOver?.hasARM64Wine == true && !build.architectures.contains("arm64") {
+                note = "Intel bottles only"
             }
         }
-        let next = engine.selectedMoltenVK.map { "MoltenVK \($0.version ?? $0.displayName)" } ?? engine.selectedKosmicKrisp?.displayName
-        return detailLine(now: engine.installedVulkan, next: next, installed: engine.vulkanIsInstalled,
-                          note: notes.isEmpty ? nil : notes.joined(separator: " · "), purpose: "The driver for Vulkan games and DXVK")
+        return detailLine(now: engine.installedVulkan, next: engine.selectedKosmicKrisp?.displayName,
+                          installed: engine.vulkanIsInstalled, note: note, purpose: "Optional driver for Vulkan and DXVK")
     }
 
-    private var selection: Binding<Choice?> {
+    private var selection: Binding<Choice> {
         Binding(get: {
-            if let build = engine.selectedMoltenVK { return .moltenVK(build) }
-            return engine.selectedKosmicKrisp.map { .kosmicKrisp($0) }
+            if engine.removingKosmicKrisp { return .remove }
+            return engine.selectedKosmicKrisp.map(Choice.build) ?? .unchanged
         }, set: { choice in
             switch choice {
-            case .moltenVK(let build)?: engine.selectMoltenVK(build)
-            case .kosmicKrisp(let build)?: engine.selectKosmicKrisp(build)
-            case nil: engine.clearVulkan()
+            case .build(let build): engine.selectKosmicKrisp(build)
+            case .remove: engine.chooseKosmicKrispRemoval()
+            case .unchanged: engine.clearVulkan()
             }
         })
     }
 
-    /// MoltenVK or KosmicKrisp, whichever the file turns out to be.
-    private func addEither() {
-        let kosmicKrisp = KosmicKrispLibrary.isSupported
-        guard let url = openPanel(kosmicKrisp ? "Choose a MoltenVK or KosmicKrisp build" : "Choose a MoltenVK build (libMoltenVK.dylib, or the archive it came in)",
-                                  folders: kosmicKrisp) else { return }
-        if !engine.route(url) { engine.vulkanStatus = .failed(kosmicKrisp ? "Not a MoltenVK or KosmicKrisp build." : "Not a MoltenVK build.") }
-    }
-
-    private func add(kosmicKrisp: Bool) {
-        guard let url = openPanel(kosmicKrisp ? "Choose a KosmicKrisp build: the archive, its folder, or libvulkan_kosmickrisp.dylib"
-                                              : "Choose a MoltenVK build (libMoltenVK.dylib, or the archive it came in)",
-                                  folders: kosmicKrisp) else { return }
-        if !engine.route(url) { engine.vulkanStatus = .failed(kosmicKrisp ? "Not a KosmicKrisp build." : "Not a MoltenVK build.") }
+    private func add() {
+        guard KosmicKrispLibrary.isSupported,
+              let url = openPanel("Choose a KosmicKrisp archive, folder or libvulkan_kosmickrisp.dylib", folders: true) else { return }
+        guard PatchEngine.kind(of: url) == .kosmicKrisp else {
+            engine.vulkanStatus = .failed("Choose a KosmicKrisp build.")
+            return
+        }
+        engine.route(url)
     }
 }

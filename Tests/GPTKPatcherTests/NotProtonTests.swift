@@ -212,7 +212,10 @@ extension StabilityTests {
         game.executableURL = tool
         game.arguments = ["30"]
         try game.run()
-        defer { game.terminate(); game.waitUntilExit() }
+        defer {
+            game.terminate()
+            game.waitUntilExit()
+        }
         XCTAssertTrue(NotProton.isRunning(from: copy))
     }
 
@@ -250,18 +253,8 @@ extension StabilityTests {
         XCTAssertEqual(FrameCap.choices(including: 90), [30, 40, 60, 90, 120, 144])
         XCTAssertEqual(FrameCap.apply(60, to: "NOTPROTON_ENV_D3DM_MAX_FPS=30 %command%"),
                        "D3DM_MAX_FPS=60 NOTPROTON_ENV_D3DM_MAX_FPS=30 %command%", "a longer name is another variable")
-        let standard = try XCTUnwrap(MoltenVKLibrary.known(for: "MoltenVK-standard-v1.4.3")).settings
-        let vulkan = LaunchOptions.settingUpMoltenVK(in: "D3DM_MAX_FPS=60 %command%", settings: standard, argument: "+r_renderapi 1")
-        XCTAssertEqual(vulkan, "NOTPROTON_ENV_MVK_CONFIG_USE_METAL_ARGUMENT_BUFFERS=1 D3DM_MAX_FPS=60 %command% +r_renderapi 1",
-                       "Doom and Wolfenstein need argument buffers only")
-        XCTAssertEqual(LaunchOptions.settingUpMoltenVK(in: vulkan, settings: standard, argument: "+r_renderapi 1"), vulkan, "twice changes nothing")
-        let detroit = try XCTUnwrap(MoltenVKLibrary.known(for: "MoltenVK-Detroit")).settings
-        XCTAssertEqual(LaunchOptions.moltenVKVariables(detroit).map(\.name),
-                       ["NOTPROTON_ENV_MVK_CONFIG_SHADER_COMPRESSION_ALGORITHM", "NOTPROTON_ENV_MVK_CONFIG_SHOULD_MAXIMIZE_CONCURRENT_COMPILATION",
-                        "NOTPROTON_ENV_MVK_CONFIG_USE_METAL_ARGUMENT_BUFFERS"], "Detroit keeps its shader cache settings")
-        XCTAssertEqual(LaunchOptions.adding("+r_renderapi 1", to: ""), "+r_renderapi 1")
-        XCTAssertEqual(LaunchOptions.adding("+r_renderapi 1", to: "D3DM_MAX_FPS=60 %command%"), "D3DM_MAX_FPS=60 %command% +r_renderapi 1")
-        XCTAssertEqual(LaunchOptions.adding("+r_renderapi 1", to: "+r_renderAPI 1 -x"), "+r_renderAPI 1 -x", "already there")
+        let legacy = "NOTPROTON_ENV_MVK_CONFIG_USE_METAL_ARGUMENT_BUFFERS=1 %command% +r_renderapi 1"
+        XCTAssertEqual(FrameCap.apply(0, to: FrameCap.apply(60, to: legacy)), legacy)
     }
 
     func testLaunchOptionsAreEditedInPlaceInSteamsSettings() throws {
@@ -371,19 +364,6 @@ extension StabilityTests {
             }
         }
         XCTAssertNil(VDF.settingLaunchOptions("x", for: "20", in: "\"Other\" { }"), "no apps section, no write")
-    }
-
-    @MainActor func testMoltenVKSetupIsReadWhateverOrderTheOptionsAreIn() throws {
-        defer { UserDefaults.standard.removeObject(forKey: "destination") }
-        let engine = PatchEngine(bottles: [])
-        let build = try XCTUnwrap(MoltenVKLibrary.known(for: "standard"))
-        let doom = Steam.Game(id: "379720", name: "DOOM")
-        engine.steamGames = [doom]
-        let setUp = LaunchOptions.settingUpMoltenVK(in: "", settings: build.settings, argument: "+r_renderapi 1")
-        engine.steamLaunchOptions = [doom.id: FrameCap.apply(30, to: setUp)]
-        XCTAssertTrue(engine.moltenVKIsSetUp(game: doom, for: build), "a cap added afterwards goes in front")
-        engine.steamLaunchOptions = [doom.id: "%command% +r_renderapi 1"]
-        XCTAssertFalse(engine.moltenVKIsSetUp(game: doom, for: build))
     }
 
     func testAVariableWithEscapedOrPartQuotedSpacesIsOneValue() {

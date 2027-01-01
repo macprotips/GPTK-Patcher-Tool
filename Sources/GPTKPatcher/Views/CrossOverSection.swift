@@ -1,6 +1,5 @@
 import SwiftUI
 
-/// Measurements every grouped box shares, so everything lines up.
 enum RowMetrics {
     static let padding: CGFloat = 14
     static let iconSize: CGFloat = 32
@@ -9,9 +8,7 @@ enum RowMetrics {
     static let textInset = padding + iconSize + iconGap
 }
 
-/// One row of a grouped box: content on the left, its control on the right.
 struct FormRow<Leading: View, Trailing: View>: View {
-    /// What clicking the content does, if anything, and how that is described.
     var onTap: (() -> Void)?
     var hint = ""
     @ViewBuilder let leading: () -> Leading
@@ -42,7 +39,6 @@ struct FormRow<Leading: View, Trailing: View>: View {
     }
 }
 
-/// A row's title with a quieter line under it.
 struct RowText: View {
     let title: String
     var detail: String?
@@ -66,8 +62,7 @@ struct RowText: View {
     }
 }
 
-/// The CrossOver being patched, and whether to duplicate it. NotProton decides its own, so there it
-/// is only shown.
+/// NotProton determines its own CrossOver and patch mode.
 struct CrossOverSection: View {
     @Bindable var engine: PatchEngine
     let destination: String
@@ -179,7 +174,6 @@ struct CrossOverSection: View {
             .frame(width: RowMetrics.iconSize, height: RowMetrics.iconSize)
     }
 
-    /// The version and what it holds, then where it is.
     private func caption(_ app: URL) -> String {
         switch engine.crossOverStatus {
         case .ok(let text), .checking(let text):

@@ -1,22 +1,19 @@
 import Foundation
 
-/// What the libraries of imported builds share. Each is a folder in Application Support holding
-/// one folder per build, with a small manifest inside.
 enum BuildLibrary {
     static func directory(_ name: String) -> URL {
         FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Application Support/GPTKPatcher/\(name)", isDirectory: true)
     }
 
-    /// The build folders in a library. Hidden ones are imports that never finished.
+    /// Hidden directories are unfinished imports.
     static func folders(in directory: URL) -> [URL] {
         ((try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? [])
             .filter { !$0.hasPrefix(".") }.sorted()
             .map { directory.appendingPathComponent($0, isDirectory: true) }
     }
 
-    /// Runs an import with two empty hidden folders, one to unpack into and one to assemble the
-    /// build in, under the lock patches take. Both are removed at the end.
+    /// Stage extraction and assembly separately under the patch lock.
     static func withImportFolders<Build>(in directory: URL, _ body: (_ unpacked: URL, _ staging: URL) throws -> Build) throws -> Build {
         let lock = try OperationLock()
         defer { lock.unlock() }
@@ -35,13 +32,11 @@ enum BuildLibrary {
         try Shell.check("/usr/bin/tar", ["-xf", archive.path, "-C", folder.path], token: token)
     }
 
-    /// Makes the assembled files writable and clears their download flag.
     static func clean(_ folder: URL, token: CancellationToken?) throws {
         try Shell.check("/bin/chmod", ["-R", "u+w", folder.path], token: token)
         try Quarantine.strip(under: folder, token: token)
     }
 
-    /// Moves an assembled build into place, replacing one of the same name.
     static func store(_ build: URL, as name: String, in directory: URL) throws -> URL {
         guard FileSafety.isSafeComponent(name) else { throw unusableName(name) }
         let target = directory.appendingPathComponent(name, isDirectory: true)
@@ -59,7 +54,6 @@ enum BuildLibrary {
         try FileManager.default.removeItem(at: build)
     }
 
-    /// A file name without its archive or library extension, which is what a build is named after.
     static func stem(of file: String) -> String {
         for suffix in [".tar.gz", ".tar.xz", ".tgz", ".tar", ".zip", ".dylib"] where file.lowercased().hasSuffix(suffix) {
             return String(file.dropLast(suffix.count))

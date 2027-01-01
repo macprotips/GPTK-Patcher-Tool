@@ -1,8 +1,7 @@
 import AppKit
 import CryptoKit
 
-/// NotProton runs Windows Steam games in the Mac's Steam, from a runner: its own copy of a CrossOver
-/// app, made once per build and replaced only by Reinstall. It doesn't read CrossOver's settings.
+/// NotProton uses its own CrossOver copy and ignores CrossOver’s settings.
 enum NotProton {
     static var supportDirectory: URL {
         FileManager.default.homeDirectoryForCurrentUser
@@ -15,7 +14,6 @@ enum NotProton {
     static let bundleIdentifier = "com.notproton.NotProton"
     private static let locatedKey = "notProtonAppPath"
 
-    /// A NotProton the user pointed at, for a copy Launch Services has not indexed.
     static var locatedApp: URL? {
         guard let path = UserDefaults.standard.string(forKey: locatedKey),
               FileManager.default.isDirectory(URL(fileURLWithPath: path)) else { return nil }
@@ -53,7 +51,6 @@ enum NotProton {
         return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
-    /// CrossOvers the user added to NotProton by hand, from outside those folders.
     static var manualCrossOvers: [URL] {
         (UserDefaults(suiteName: bundleIdentifier)?.stringArray(forKey: "manualCrossOverPaths") ?? [])
             .map { URL(fileURLWithPath: $0) }
@@ -65,8 +62,7 @@ enum NotProton {
             && FileManager.default.fileExists(atPath: app.appendingPathComponent("Contents/Info.plist").path)
     }
 
-    /// Every CrossOver NotProton can use, in its order: added by hand, then Preview, then by name. It
-    /// uses the first of each build.
+    /// Prefer manually added apps, then Preview. Keep the first app for each build.
     static func discovered(in roots: [URL] = searchRoots, manual: [URL] = manualCrossOvers) -> [URL] {
         let fm = FileManager.default
         var found: [URL] = []
@@ -110,8 +106,7 @@ enum NotProton {
         Set(linkedBuilds(in: directory).map { $0.split(separator: ".").prefix(2).joined(separator: ".") }).sorted()
     }
 
-    /// NotProton's copies of this CrossOver, matched by the loader as it was before NotProton
-    /// changed it, since different Previews can share a version number.
+    /// Match original loaders because different Preview builds can share a version number.
     static func runners(for app: URL, in directory: URL = runnersDirectory) -> [URL] {
         guard let hash = loaderHash(ofApp: app) else { return [] }
         return linkedBuilds(in: directory)
@@ -142,15 +137,13 @@ enum NotProton {
         }
     }
 
-    /// True when one of NotProton's copies of `app` does not carry the patch the app has.
     static func isBehind(_ app: URL, runners: [URL]) -> Bool {
         guard let patch = try? Data(contentsOf: app.appendingPathComponent(PatchedAppRegistry.receiptPath)) else { return false }
         let copies = runners + runners.flatMap(variants).map { $0.appendingPathComponent("CrossOver") }
         return copies.contains { (try? Data(contentsOf: $0.appendingPathComponent(PatchedAppRegistry.receiptName))) != patch }
     }
 
-    /// Whether the D3DMetal games will use reads a variable, such as D3DM_MAX_FPS. Checks NotProton's
-    /// copy when there is one. D3DMetal 3 has neither the frame rate cap nor the Metal 4 switch.
+    /// Check the runner’s D3DMetal options when available. GPTK 3 lacks both switches.
     static func reads(_ variable: String, app: URL, runners: [URL]) -> Bool {
         let root = runners.first ?? app.appendingPathComponent(sharedSupport)
         return ["lib64", "lib"].contains { reads(variable, toolkit: root.appendingPathComponent("\($0)/apple_gptk")) }

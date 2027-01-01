@@ -1,7 +1,6 @@
 import Foundation
 
-/// Reads and edits the `[EnvironmentVariables]` section of CrossOver's app-wide `CrossOver.conf` and
-/// a bottle's `cxbottle.conf`. A bottle's values override the app-wide ones.
+/// Bottle environment variables override the defaults in CrossOver.conf.
 enum CXConfig {
     static let section = "[EnvironmentVariables]"
 
@@ -28,7 +27,10 @@ enum CXConfig {
         var found: String?
         for line in text.components(separatedBy: .newlines) {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
-            if trimmed.hasPrefix("[") { inSection = isSectionHeader(trimmed, sectionName: sectionName); continue }
+            if trimmed.hasPrefix("[") {
+                inSection = isSectionHeader(trimmed, sectionName: sectionName)
+                continue
+            }
             guard inSection, let (k, v) = parseAssignment(trimmed), k.caseInsensitiveCompare(key) == .orderedSame else { continue }
             found = v
         }
@@ -47,8 +49,7 @@ enum CXConfig {
         try apply([(key, value)], to: conf).contains(key)
     }
 
-    /// Edits all the keys in one atomic write and returns the ones that changed. A file can repeat
-    /// a section, so a key is changed in every one of them.
+    /// Update every repeated section in one atomic write.
     @discardableResult
     static func apply(_ assignments: [(String, String?)], to conf: URL) throws -> [String] {
         let original = try String(contentsOf: conf, encoding: .utf8)
@@ -89,7 +90,10 @@ enum CXConfig {
                 for index in matches.reversed() { lines.remove(at: index) }
             }
             let updated = lines.joined(separator: "\n")
-            if updated != text { changed.append(key); text = updated }
+            if updated != text {
+                changed.append(key)
+                text = updated
+            }
         }
         guard !changed.isEmpty else { return [] }
         try backupOnce(conf)
@@ -104,7 +108,6 @@ enum CXConfig {
         }
     }
 
-    /// `"Key" = "Value"`, optionally followed by a `; comment`.
     private static func parseAssignment(_ line: String) -> (String, String)? {
         guard !line.hasPrefix(";"), !line.hasPrefix("#"), let eq = line.range(of: "=") else { return nil }
         let key = line[..<eq.lowerBound].trimmingCharacters(in: .whitespaces)

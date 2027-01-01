@@ -1,7 +1,6 @@
 import Foundation
 
-/// Swapping CrossOver's `apple_gptk` for a toolkit from the library, keeping the original as
-/// `apple_gptk.stock`.
+/// Preserve the original toolkit as apple_gptk.stock across subsequent patches.
 extension PatchJob {
     struct InstalledToolkit {
         let directory: URL
@@ -19,7 +18,7 @@ extension PatchJob {
         if fm.isDirectory(gptkDir.deletingLastPathComponent().appendingPathComponent("apple_gptk3")) {
             log("Preserved apple_gptk3. Intel bottles requesting D3DMetal 3 can still load it. ARM64 bottles may fall back to Wine.")
         }
-        // Copied in beside the current one first, so a force quit never leaves half a toolkit in use.
+        // Stage beside the active toolkit to avoid exposing a partial installation.
         let staged = Self.staged(beside: gptkDir)
         defer { try? fm.removeItem(at: staged) }
         try fm.createDirectory(at: staged, withIntermediateDirectories: false)
@@ -58,8 +57,7 @@ extension PatchJob {
         return InstalledToolkit(directory: gptkDir, stock: stockBackup, previousPatch: previousPatch, aliases: aliases)
     }
 
-    /// Moves the earlier patch's GPTK out of the app before signing. It is kept until the end, so
-    /// a failed signature can still be undone.
+    /// Keep the previous toolkit outside the bundle until signing succeeds.
     func setAsidePreviousToolkit(_ installed: InstalledToolkit?, changes: Changes) throws {
         guard let installed, let previous = installed.previousPatch else { return }
         let kept = changes.backup.directory.appendingPathComponent("previous-toolkit")
@@ -75,7 +73,7 @@ extension PatchJob {
         gptkDir.deletingLastPathComponent().appendingPathComponent(".apple_gptk.previous")
     }
 
-    /// Clears what a force quit leaves behind. The folder set aside is the last GPTK that was finished.
+    /// Recover the last complete toolkit after an interrupted swap.
     func clearUnfinishedPatch(at gptkDir: URL, in app: URL) throws {
         let staged = Self.staged(beside: gptkDir), previous = Self.setAside(beside: gptkDir)
         if FileSafety.exists(staged) { try fm.removeItem(at: staged) }
@@ -85,7 +83,6 @@ extension PatchJob {
         if let failure = restore(previous, to: gptkDir, what: "previous").first { throw PatchError.io(failure) }
     }
 
-    /// Puts the set-aside toolkit folder back in place of the half-installed one.
     private func restore(_ kept: URL, to gptkDir: URL, what: String) -> [String] {
         do {
             if fm.fileExists(atPath: gptkDir.path) { try fm.removeItem(at: gptkDir) }
@@ -97,8 +94,7 @@ extension PatchJob {
         }
     }
 
-    /// Brings along stock files beside D3DMetal.framework that the toolkit doesn't include. The
-    /// loader is left out, since the toolkit must supply its own.
+    /// Keep stock extras, but always use the incoming toolkit’s loader.
     private func carryOverLooseExternalFiles(stock: URL, new: URL) throws {
         let stockExternal = stock.appendingPathComponent("external")
         let newExternal = new.appendingPathComponent("external")
@@ -122,8 +118,7 @@ extension PatchJob {
         }
     }
 
-    /// Games ask for `nvngx.dll`, which GPTK ships as `nvngx-on-metalfx.dll`, so each gets a copy
-    /// under the name games use.
+    /// Games load nvngx.dll. GPTK ships it as nvngx-on-metalfx.dll.
     private func createNvngxAliases(in gptkDir: URL) throws -> [String] {
         let prefix = "nvngx-on-metalfx."
         var created: [String] = []

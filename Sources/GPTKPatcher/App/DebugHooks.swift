@@ -1,6 +1,5 @@
 import AppKit
 
-/// Environment variables that set the window up for testing, in debug builds only.
 enum DebugHooks {
     @MainActor
     static func apply(to engine: PatchEngine) {

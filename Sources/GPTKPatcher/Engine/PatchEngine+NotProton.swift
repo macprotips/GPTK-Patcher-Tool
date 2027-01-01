@@ -1,8 +1,7 @@
 import Foundation
 
-/// NotProton's CrossOver apps, and its own copies of them.
 extension PatchEngine {
-    /// Reads NotProton's state for the selected CrossOver. Hashes files, so not for every redraw.
+    /// Cache runner hashes across redraws.
     func refreshNotProton() {
         notProtonCrossOvers = forNotProton ? NotProton.linkedApps() : []
         refreshAppManagement()
@@ -28,7 +27,6 @@ extension PatchEngine {
         refreshNotProton()
     }
 
-    /// Why there is no CrossOver to patch for NotProton, and what to do.
     static func missingCrossOver(versions: [String]) -> (title: String, detail: String) {
         guard !versions.isEmpty else {
             return ("NotProton isn't set up yet", "Open NotProton and set up a version of CrossOver, then come back here.")
@@ -50,7 +48,6 @@ extension PatchEngine {
         if let first = notProtonCrossOvers.first { setCrossOver(first) } else { clearCrossOver() }
     }
 
-    /// Copies the selected CrossOver's patch into NotProton's copy of it.
     func updateNotProton() {
         guard forNotProton, !isBusy else { return }
         if let review = review(syncOnly: true) {

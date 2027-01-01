@@ -122,4 +122,3 @@ MoltenVK is licensed under the Apache License 2.0, included as LICENSE. This is 
 MoltenVK build and is not supported by the Khronos Group.
 NOTE
 echo "Built $target/libMoltenVK.dylib"
-echo "Drop that file on GPTK Patcher Tool, or pass it to --cli --moltenvk."

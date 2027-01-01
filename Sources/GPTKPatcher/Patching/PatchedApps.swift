@@ -1,11 +1,9 @@
 import Foundation
 
-/// A CrossOver that this app has patched, found by its receipt file.
 struct PatchedApp: Identifiable, Hashable, Sendable {
     let url: URL
     let name: String
     let gptkVersion: String
-    /// Everything the patch put in, as in the app's name: "GPTK 4.0b3, DXVK 3.1.1".
     var carries = ""
     let patchedAt: Date?
     /// The app no longer has the toolkit its receipt records, as after a CrossOver update.
@@ -68,14 +66,13 @@ enum PatchedAppRegistry {
             if let app = read(url) {
                 apps.append(app)
             } else if !fm.fileExists(atPath: url.deletingLastPathComponent().path) {
-                unavailable.append(path)   // its volume isn't mounted; keep remembering it
+                unavailable.append(path)  // its volume isn't mounted; keep remembering it
             }
         }
         UserDefaults.standard.set(apps.map(\.url.path) + unavailable, forKey: key)
         return apps
     }
 
-    /// What a patched app carries, from its receipt.
     static func components(at url: URL) -> [(name: String, detail: String)] {
         guard let data = try? Data(contentsOf: url.appendingPathComponent(receiptPath)),
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return [] }
@@ -107,7 +104,7 @@ enum PatchedAppRegistry {
         let date = (json["date"] as? String).flatMap { ISO8601DateFormatter().date(from: $0) }
         let replaced = recorded != nil && installed != nil && recorded != installed
         let carries = replaced ? "Bundled D3DMetal \(version)"
-            : PatchReceipt.read(receipt).map(PatchJob.nameComponent(for:)) ?? "GPTK \(version)"
+            : PatchReceipt.read(receipt)?.componentSummary ?? "GPTK \(version)"
         return PatchedApp(url: url, name: bundle.name, gptkVersion: version, carries: carries, patchedAt: date,
                           patchReplaced: replaced)
     }

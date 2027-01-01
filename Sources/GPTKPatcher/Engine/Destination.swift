@@ -1,6 +1,5 @@
 import Foundation
 
-/// What is being patched: CrossOver, or the CrossOver NotProton uses. Asked once and remembered.
 enum Destination: String, CaseIterable, Identifiable, Sendable {
     case crossOver
     case notProton
@@ -14,7 +13,6 @@ enum Destination: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    /// The line under the title in the question.
     var subtitle: String {
         switch self {
         case .crossOver: return "For games in CrossOver bottles"
@@ -31,7 +29,6 @@ enum Destination: String, CaseIterable, Identifiable, Sendable {
 
     private static let key = "destination"
 
-    /// The answer given last time, or nil when it has never been asked.
     static var remembered: Destination? {
         UserDefaults.standard.string(forKey: key).flatMap(Destination.init(rawValue:))
     }

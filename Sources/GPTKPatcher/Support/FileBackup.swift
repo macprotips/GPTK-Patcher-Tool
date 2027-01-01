@@ -1,7 +1,6 @@
 import Foundation
 
-/// Copies of files made before changing them, put back by `restore`. If one can't be put back, the
-/// copies are kept and their location reported.
+/// Keep recovery copies if rollback cannot restore every file.
 final class FileBackup {
     private let fm = FileManager.default
     let directory: URL
@@ -25,14 +24,12 @@ final class FileBackup {
         files.append((url, backup))
     }
 
-    /// Remembers a download mark that is about to be cleared.
     func captureQuarantine(_ url: URL, data: Data) {
         quarantine.append((url, data))
     }
 
     func keepForRecovery() { retainForRecovery = true }
 
-    /// Puts everything back and returns what went wrong.
     func restore(skipping unchanged: URL? = nil) -> [String] {
         var failures: [String] = []
         for (original, backup) in files.reversed() where original != unchanged {

@@ -1,6 +1,5 @@
 import SwiftUI
 
-/// Graphics settings for a patched CrossOver or one of its bottles.
 struct PatchedAppSettings: View {
     let app: PatchedApp
 
@@ -18,12 +17,9 @@ struct PatchedAppSettings: View {
     @State private var error: SettingsIssue?
     @State private var applied = false
     @State private var running: [BottleEnv.RunningBottle] = []
-    /// Looking for running programs, which takes a moment.
     @State private var checking = false
-    /// Bottles with settings of their own.
     @State private var overrides: [(bottle: BottleEnv.Bottle, summary: String)] = []
     @State private var confirmQuit = false
-    /// Applying to a running bottle quits it first, since programs keep the settings they started with.
     @State private var promptQuitToApply = false
     @State private var applyAfterQuit = false
     @State private var resetAfterQuit = false
@@ -38,7 +34,7 @@ struct PatchedAppSettings: View {
             || (values.fpsEnabled && values.fpsValue != saved.fpsValue)
     }
 
-    /// Follows each key, where a number field waits for Return and leaves Apply greyed out until then.
+    /// Validate while typing so Apply updates before Return.
     private var fpsText: Binding<String> {
         Binding(get: { values.fpsValue == 0 ? "" : String(values.fpsValue) },
                 set: { values.fpsValue = min(Int($0.filter(\.isNumber).prefix(4)) ?? 0, 1000) })
@@ -46,7 +42,6 @@ struct PatchedAppSettings: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            // Everything but the buttons scrolls, so a long message never makes it taller than the screen.
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     header.padding(.bottom, 20)
@@ -98,7 +93,6 @@ struct PatchedAppSettings: View {
         }
     }
 
-    /// All bottles or one of them.
     private var target: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
@@ -153,7 +147,6 @@ struct PatchedAppSettings: View {
             }
             .frame(minHeight: 24)
             if values.fpsEnabled, values.fpsValue == 0 {
-                // Says why Apply is greyed out.
                 Text("Enter a frame rate from 1 to 1000.").font(.caption).foregroundStyle(.secondary).padding(.top, -10)
             }
 
@@ -225,7 +218,6 @@ struct PatchedAppSettings: View {
                 }
                 .accessibilityElement(children: .combine)
             } else if error == nil, applied, !isDirty {
-                // Only the mark is green, since green text is hard to read.
                 Text("\(Text(Image(systemName: "checkmark.circle.fill")).foregroundStyle(.green)) Applied")
                     .font(.caption)
             }

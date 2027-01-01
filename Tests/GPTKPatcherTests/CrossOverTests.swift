@@ -187,7 +187,10 @@ extension StabilityTests {
             BottleEnv.AppProcess(pid: 1, name: String(path.split(separator: "\\").last!), seconds: seconds)
         }
         func failure(_ running: [BottleEnv.AppProcess]) -> Error? {
-            do { try app.explainRunning(running); return nil } catch { return error }
+            do {
+                try app.explainRunning(running)
+                return nil
+            } catch { return error }
         }
         let closing = failure([process(#"C:\windows\system32\services.exe"#, 5), process(#"C:\windows\system32\plugplay.exe"#, 5)])
         XCTAssertEqual(closing?.localizedDescription,
@@ -213,13 +216,17 @@ extension StabilityTests {
 
     func testEndingProcessesAsksThenForces() throws {
         let polite = Process(), stubborn = Process()
-        polite.executableURL = URL(fileURLWithPath: "/bin/sleep"); polite.arguments = ["60"]
-        stubborn.executableURL = URL(fileURLWithPath: "/usr/bin/perl"); stubborn.arguments = ["-e", #"$SIG{TERM} = "IGNORE"; sleep 60"#]
-        try polite.run(); try stubborn.run()
+        polite.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        polite.arguments = ["60"]
+        stubborn.executableURL = URL(fileURLWithPath: "/usr/bin/perl")
+        stubborn.arguments = ["-e", #"$SIG{TERM} = "IGNORE"; sleep 60"#]
+        try polite.run()
+        try stubborn.run()
         Thread.sleep(forTimeInterval: 0.5) // let them start
         BottleEnv.end([try XCTUnwrap(BottleEnv.Identity(polite.processIdentifier)),
                        try XCTUnwrap(BottleEnv.Identity(stubborn.processIdentifier))])
-        polite.waitUntilExit(); stubborn.waitUntilExit()
+        polite.waitUntilExit()
+        stubborn.waitUntilExit()
         XCTAssertEqual(polite.terminationReason, .uncaughtSignal)
         XCTAssertEqual(polite.terminationStatus, SIGTERM)
         XCTAssertEqual(stubborn.terminationStatus, SIGKILL)
@@ -246,6 +253,54 @@ extension StabilityTests {
         let loader = root.appendingPathComponent("wineloader")
         try Shell.check("/usr/bin/xcrun", ["clang", "-o", loader.path, source.path])
         return loader
+    }
+
+    func testPatchRetriesOnlyIncompleteProcessChecks() throws {
+        let (app, _) = try fixture()
+        let game = BottleEnv.AppProcess(pid: 123, name: "game.exe", seconds: 1, identity: nil)
+        var calls = 0
+        try app.requireNotRunning { _ in
+            calls += 1
+            return calls == 1 ? nil : []
+        }
+        XCTAssertEqual(calls, 2)
+
+        calls = 0
+        XCTAssertThrowsError(try app.requireNotRunning { _ in
+            calls += 1
+            return nil
+        }) { XCTAssertTrue($0.localizedDescription.contains("Couldn't check")) }
+        XCTAssertEqual(calls, 2)
+
+        for first in [nil, [game]] {
+            calls = 0
+            XCTAssertThrowsError(try app.requireNotRunning { _ in
+                calls += 1
+                return calls == 1 ? first : [game]
+            }) { XCTAssertTrue($0.localizedDescription.contains("game.exe")) }
+            XCTAssertEqual(calls, first == nil ? 2 : 1)
+        }
+    }
+
+    func testQuitBottleRequiresTwoClearScansAfterAnInterruptedCheck() throws {
+        var calls = 0
+        try BottleEnv.quitSessions {
+            calls += 1
+            if calls == 2 { throw PatchError.io("Incomplete scan") }
+            return []
+        }
+        XCTAssertEqual(calls, 4)
+    }
+
+    func testQuitBottleStopsOnPersistentScanFailure() {
+        var calls = 0
+        XCTAssertThrowsError(try BottleEnv.quitSessions {
+            calls += 1
+            throw PatchError.io("Incomplete scan")
+        }) { error in
+            XCTAssertEqual(error.localizedDescription, "Incomplete scan")
+        }
+        XCTAssertEqual(calls, 3)
     }
 
     func testQuitBottleFindsSteamMenuHelpersByTheirOpenFilesWithoutAServer() throws {
@@ -370,8 +425,12 @@ extension StabilityTests {
         reader.executableURL = URL(fileURLWithPath: "/usr/bin/tail")
         reader.arguments = ["-f", log.path]
         reader.standardOutput = FileHandle.nullDevice
-        try game.run(); try reader.run()
-        defer { game.terminate(); reader.terminate() }
+        try game.run()
+        try reader.run()
+        defer {
+            game.terminate()
+            reader.terminate()
+        }
         Thread.sleep(forTimeInterval: 0.5) // let them start
         XCTAssertEqual(BottleEnv.processesUsingApp(log.deletingLastPathComponent())?.map(\.pid), [game.processIdentifier])
     }

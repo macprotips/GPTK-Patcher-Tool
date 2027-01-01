@@ -1,15 +1,13 @@
 import Foundation
 
-/// A game's launch options as Steam runs them: variables, then %command%, then arguments.
 enum LaunchOptions {
-    /// Where the variables are: everything before %command%. Without that, it is all arguments.
+    /// Steam treats text before %command% as the environment prefix.
     private static func variables(in options: String) -> NSRange? {
         options.range(of: "%command%", options: .caseInsensitive)
             .map { NSRange(options.startIndex..<$0.lowerBound, in: options) }
     }
 
-    /// One variable and its value: bare, quoted or escaped, as a shell reads it. Doesn't match the
-    /// end of a longer name.
+    /// Match a complete variable name and its quoted, escaped or bare value.
     private static func pattern(_ name: String) -> NSRegularExpression {
         try! NSRegularExpression(pattern: "(?<![A-Za-z0-9_])" + NSRegularExpression.escapedPattern(for: name)
                                  + #"=((?:"(?:\\.|[^"\\])*"|'[^']*'|\\.|[^\s"'\\])*)[ \t]*"#)
@@ -42,8 +40,7 @@ enum LaunchOptions {
         return unquoted(options[range])
     }
 
-    /// The options with a variable set, or removed for nil. It goes in front of the whole line, so
-    /// options that chain commands with ; or && are not handled.
+    /// Nil removes the variable. Chained shell commands are unsupported.
     static func setting(_ name: String, to value: String?, in options: String) -> String {
         var rest = options
         if let scope = variables(in: options) {
@@ -54,26 +51,6 @@ enum LaunchOptions {
         guard let value else { return rest.caseInsensitiveCompare("%command%") == .orderedSame ? "" : rest }
         if hasCommand { return "\(name)=\(value) \(rest)" }
         return "\(name)=\(value) %command%" + (rest.isEmpty ? "" : " " + rest)
-    }
-
-    /// Adds an argument to the end, unless it is already there.
-    static func adding(_ argument: String, to options: String) -> String {
-        if options.range(of: argument, options: .caseInsensitive) != nil { return options }
-        return options.isEmpty ? argument : options + " " + argument
-    }
-
-    /// MoltenVK settings for NotProton, which gives a game FOO from NOTPROTON_ENV_FOO.
-    static func moltenVKVariables(_ settings: [String: String]) -> [(name: String, value: String)] {
-        settings.keys.sorted().map { ("NOTPROTON_ENV_" + $0, settings[$0]!) }
-    }
-
-    /// Adds a MoltenVK build's settings and the game's own argument, unless they are already there.
-    static func settingUpMoltenVK(in options: String, settings: [String: String], argument: String?) -> String {
-        var options = options
-        for variable in moltenVKVariables(settings).reversed() {
-            options = setting(variable.name, to: variable.value, in: options)
-        }
-        return argument.map { adding($0, to: options) } ?? options
     }
 }
 

@@ -1,6 +1,5 @@
 import AppKit
 
-/// Choosing the CrossOver to patch, and checking it and its bottles.
 extension PatchEngine {
     func refreshAppManagement() {
         needsAppManagement = mode == .inPlace && crossOver?.allowsChanges == false
@@ -10,7 +9,6 @@ extension PatchEngine {
         NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AppBundles")!)
     }
 
-    /// Rereads what can change while the window is in the background.
     func windowBecameActive() {
         guard !isBusy else { return }
         notProtonInstalled = NotProton.isInstalled
@@ -33,19 +31,17 @@ extension PatchEngine {
         }
     }
 
-    /// This app has patched the selected CrossOver, as its receipt shows.
     var crossOverIsPatched: Bool {
         crossOver.map { FileManager.default.fileExists(atPath: $0.receiptURL.path) } == true
     }
 
-    /// When Info.plist and the receipt last changed, which a CrossOver update or a patch does.
     private static func stamp(_ url: URL) -> [Date?] {
         [url.appendingPathComponent("Contents/Info.plist"), url.appendingPathComponent(PatchedAppRegistry.receiptPath)].map {
             (try? $0.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
         }
     }
 
-    /// Rereads the whole app only if it changed. Bottle settings are cheap and checked each time.
+    /// Always refresh bottle settings. Reload the bundle only when its metadata changes.
     private func refreshIfChanged(_ url: URL) {
         if url == crossOverURL, Self.stamp(url) == crossOverStamp, crossOver != nil {
             refreshAppManagement()

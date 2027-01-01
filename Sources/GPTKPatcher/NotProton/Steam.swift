@@ -1,7 +1,6 @@
 import AppKit
 
-/// The games in the Mac's Steam and their launch options. Steam writes its own copy of the options
-/// back when it quits, so they can only be changed while it is closed.
+/// Steam overwrites launch options on exit. Only edit them while it is closed.
 enum Steam {
     struct Game: Identifiable, Equatable, Sendable {
         let id: String
@@ -76,7 +75,6 @@ enum Steam {
         _ = try applying(edits, config: config)
     }
 
-    /// Changes games' launch options in one write, keeping a copy of the file beside it.
     static func editLaunchOptions(_ edits: [Edit], config: URL? = localConfig(),
                                   steamIsRunning: Bool = !running.isEmpty, backupURL: URL? = nil) throws {
         guard !steamIsRunning else { throw PatchError.io("Quit Steam first. It overwrites launch options changed while it is open.") }

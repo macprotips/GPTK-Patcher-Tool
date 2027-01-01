@@ -175,7 +175,7 @@ enum D3DMetalSafety {
     }
 
     private static func architectures(of folder: URL, _ file: String) -> Set<String> {
-        Set(MoltenVKLibrary.architectures(of: folder.appendingPathComponent(file)))
+        Set(MachO.architectures(of: folder.appendingPathComponent(file)))
     }
 
     private static func isFile(_ url: URL) -> Bool {

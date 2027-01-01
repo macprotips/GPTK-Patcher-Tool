@@ -1,6 +1,5 @@
 import SwiftUI
 
-/// The label above each box in the window.
 struct SectionLabel: View {
     let text: String
 
@@ -13,7 +12,6 @@ struct SectionLabel: View {
     }
 }
 
-/// Shows the pointing hand while the mouse is over a view that acts as a button.
 struct PointingHandOnHover: ViewModifier {
     var enabled = true
     @State private var hovering = false
@@ -26,7 +24,6 @@ struct PointingHandOnHover: ViewModifier {
     }
 }
 
-/// The look of a grouped box. The border is red for an error and accent while a file is dragged over.
 struct BoxChrome: ViewModifier {
     var targeted = false
     var isError = false
@@ -43,7 +40,6 @@ struct BoxChrome: ViewModifier {
     }
 }
 
-/// A warning or an error in small text. Only the mark is coloured, since orange text is hard to read.
 struct CaptionWarning: View {
     let text: String
     var tint = Color.orange
@@ -62,7 +58,6 @@ struct CaptionWarning: View {
     }
 }
 
-/// Copies its text, and says so until the text changes.
 struct CopyButton: View {
     let text: String
     @State private var copied = false
@@ -78,11 +73,9 @@ struct CopyButton: View {
 }
 
 extension URL {
-    /// The path, with the home folder as ~.
     var tildePath: String { (path as NSString).abbreviatingWithTildeInPath }
 }
 
-/// An app's icon, as Finder shows it.
 struct AppIcon: View {
     let app: URL
     var size = RowMetrics.iconSize
@@ -96,13 +89,11 @@ struct AppIcon: View {
 }
 
 extension String {
-    /// Cuts the middle out of a long name, for a button or menu that can't do it itself.
     func shortened(to limit: Int = 28) -> String {
         count <= limit ? self : prefix(limit / 2) + "…" + suffix(limit - limit / 2 - 1)
     }
 }
 
-/// Marks a component that has had less testing than the toolkit.
 struct BetaTag: View {
     var body: some View {
         Text("beta")
@@ -115,7 +106,6 @@ struct BetaTag: View {
     }
 }
 
-/// A component's icon, in colour when the patch changes it and grey when it is left alone.
 struct TileGlyph: View {
     var text: String?
     var symbol: String?
@@ -130,7 +120,6 @@ struct TileGlyph: View {
                 .fill(active ? AnyShapeStyle(Color.accentColor.opacity(0.9)) : AnyShapeStyle(.tertiary))
             Group {
                 if let text {
-                    // Two lines, as in DX over MT, with the gap set here instead of by the font.
                     let lines = text.split(separator: "\n").map(String.init)
                     let stacked = lines.count > 1
                     VStack(spacing: 2 * scale) {
@@ -149,7 +138,6 @@ struct TileGlyph: View {
     }
 }
 
-/// The back arrow at the top left of a screen.
 struct BackButton: View {
     let action: () -> Void
     @State private var hovering = false
@@ -173,7 +161,6 @@ struct BackButton: View {
     }
 }
 
-/// The outcome at the top of the result screens.
 struct ResultHeader: View {
     let symbol: String
     let tint: Color

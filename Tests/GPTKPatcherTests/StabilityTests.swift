@@ -1,7 +1,6 @@
 import XCTest
 @testable import GPTKPatcher
 
-/// The test case and the fixtures its tests share. The tests are in the files named after each subject.
 final class StabilityTests: XCTestCase {
     var root: URL!
     let fm = FileManager.default
@@ -102,38 +101,6 @@ final class StabilityTests: XCTestCase {
         app.appendingPathComponent("Contents/SharedSupport/CrossOver/lib/dxmt")
     }
 
-    /// Makes a stand-in library pass for MoltenVK, which an import checks by its name inside.
-    func markAsMoltenVK(_ url: URL) throws {
-        let handle = try FileHandle(forWritingTo: url)
-        defer { try? handle.close() }
-        try handle.seekToEnd()
-        try handle.write(contentsOf: Data("MoltenVK".utf8))
-    }
-
-    /// A stored MoltenVK build with a given name and contents.
-    func moltenVKBuild(named name: String, binary: String) throws -> MoltenVKBuild {
-        let source = root.appendingPathComponent("\(name)/libMoltenVK.dylib")
-        try fm.createDirectory(at: source.deletingLastPathComponent(), withIntermediateDirectories: true)
-        if FileSafety.exists(source) { try fm.removeItem(at: source) }
-        try fm.copyItem(at: URL(fileURLWithPath: binary), to: source)
-        try markAsMoltenVK(source)
-        return try MoltenVKLibrary.importBuild(source, directory: root.appendingPathComponent("mvk-library")) { _ in }
-    }
-
-    /// A stored MoltenVK build made from a real library, for all architectures or one.
-    func moltenVKBuild(arch: String? = nil) throws -> MoltenVKBuild {
-        let source = root.appendingPathComponent("mvk-source/libMoltenVK.dylib")
-        try fm.createDirectory(at: source.deletingLastPathComponent(), withIntermediateDirectories: true)
-        if let arch {
-            try Shell.check("/usr/bin/lipo", ["/usr/bin/true", "-thin", arch, "-output", source.path])
-        } else {
-            if FileSafety.exists(source) { try fm.removeItem(at: source) }
-            try fm.copyItem(at: URL(fileURLWithPath: "/usr/bin/true"), to: source)
-        }
-        try markAsMoltenVK(source)
-        return try MoltenVKLibrary.importBuild(source, directory: root.appendingPathComponent("mvk-library")) { _ in }
-    }
-
     func mvkSlots(_ app: URL) -> [URL] {
         ["lib64", "lib/x86_64"].map {
             app.appendingPathComponent("Contents/SharedSupport/CrossOver/\($0)/libMoltenVK.dylib")
@@ -141,10 +108,10 @@ final class StabilityTests: XCTestCase {
     }
 
     func request(_ app: CrossOverBundle, _ kit: Toolkit?, mode: PatchMode = .copy,
-                         dxmt: DXMTBuild? = nil, moltenVK: MoltenVKBuild? = nil,
+                         dxmt: DXMTBuild? = nil, removeKosmicKrisp: Bool = false,
                          bottles: [BottleEnv.Bottle] = [],
                          graphics: GraphicsSettings = GraphicsSettings(fpsCap: 120, metalHUD: true)) -> PatchRequest {
-        PatchRequest(crossOver: app, toolkit: kit, dxmt: dxmt, moltenVK: moltenVK,
+        PatchRequest(crossOver: app, toolkit: kit, dxmt: dxmt, removeKosmicKrisp: removeKosmicKrisp,
                      mode: mode,
                      destination: root.appendingPathComponent("Patched.app"),
                      applicationsFolder: root.appendingPathComponent("Applications"), replaceExisting: false,
@@ -174,7 +141,9 @@ final class StabilityTests: XCTestCase {
     /// The start of a Windows DLL, then a marker.
     func dll(_ marker: String, builtin: Bool = false) -> Data {
         var data = Data(count: 0x100)
-        data[0] = 0x4D; data[1] = 0x5A; data[0x3C] = 0x80
+        data[0] = 0x4D
+        data[1] = 0x5A
+        data[0x3C] = 0x80
         data.replaceSubrange(0x4E..<0x5E, with: Data("This program can".utf8))
         if builtin { data.replaceSubrange(0x40..<0x50, with: DXVKLibrary.builtinMark) }
         return data + Data(marker.utf8)

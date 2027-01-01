@@ -1,8 +1,6 @@
 import AppKit
 
-/// Takes dropped, pasted, opened and chosen files, and works out what each one is.
 extension PatchEngine {
-    /// Takes files copied in Finder (⌘V) and handles them like a drop.
     @discardableResult
     func pasteFromPasteboard() -> Int {
         let urls = (NSPasteboard.general.readObjects(forClasses: [NSURL.self],
@@ -10,7 +8,6 @@ extension PatchEngine {
         return receive(urls)
     }
 
-    /// Imports each file in turn, and says so when none can be used.
     @discardableResult
     func receive(_ urls: [URL], afterWaiting: Bool = false) -> Int {
         guard !permissionBlocksForm, !isBusy, !isQuittingCrossOver, unpacking == nil else { return 0 }
@@ -40,7 +37,6 @@ extension PatchEngine {
         return accepted
     }
 
-    /// Sends a file to the component it belongs to.
     @discardableResult
     func route(_ url: URL) -> Bool {
         guard !permissionBlocksForm, !isRunning, !isCancelling else { return false }
@@ -53,7 +49,8 @@ extension PatchEngine {
             return true
         case "dmg":
             guard !isImporting else { return false }
-            importToolkit(from: url); return true
+            importToolkit(from: url)
+            return true
         default:
             let file = Self.identify(url)
             switch file.kind {
@@ -63,9 +60,6 @@ extension PatchEngine {
             case .dxvk?:
                 guard importingDXVK == nil else { return false }
                 importDXVK(from: url)
-            case .moltenVK?:
-                guard importingVulkan == nil else { return false }
-                importMoltenVK(from: url)
             case .kosmicKrisp?:
                 guard importingVulkan == nil else { return false }
                 guard KosmicKrispLibrary.isSupported else {
@@ -74,7 +68,10 @@ extension PatchEngine {
                 }
                 importKosmicKrisp(from: url)
             case nil:
-                if let reason = file.refusal { unpackError = reason; return true }
+                if let reason = file.refusal {
+                    unpackError = reason
+                    return true
+                }
                 guard url.pathExtension.lowercased() == "zip", unpacking == nil else { return false }
                 unpack(url)
             }
@@ -82,8 +79,7 @@ extension PatchEngine {
         }
     }
 
-    /// Unpacks a .zip that wraps the real download, as GitHub often packs them, and takes the files
-    /// inside. The folder is left for macOS to clear, since an import may still be reading it.
+    /// Imports may outlive ZIP extraction, so keep the unpacked files in temporary storage.
     func unpack(_ url: URL) {
         unpacking = url
         unpackError = nil
@@ -108,8 +104,7 @@ extension PatchEngine {
         }
     }
 
-    /// The toolkit images and component builds in an unpacked folder. A CrossOver is left out,
-    /// since it has to be opened once from Applications before it can be patched.
+    /// Skip bundled CrossOver apps until the user has launched them from Applications.
     nonisolated static func usableFiles(in folder: URL) -> [URL] {
         guard let walker = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: nil,
                                                           options: [.skipsHiddenFiles, .skipsPackageDescendants]) else { return [] }
@@ -121,35 +116,35 @@ extension PatchEngine {
             }
             if url.pathExtension.lowercased() == "dmg" || kind(of: url) != nil {
                 found.append(url)
-                // A build folder is used whole.
                 walker.skipDescendants()
             }
         }
         return found
     }
 
-    enum Component { case dxmt, dxvk, moltenVK, kosmicKrisp }
+    enum Component { case dxmt, dxvk, kosmicKrisp }
 
     nonisolated static func kind(of url: URL) -> Component? { identify(url).kind }
     nonisolated static func refusal(of url: URL) -> String? { identify(url).refusal }
 
-    /// What a file holds, or why it can't be used when there is something better to do with it.
-    /// Archives are told apart by their contents, since most are .tar.gz.
+    /// Identify archives by content because several components use the same extensions.
     nonisolated static func identify(_ url: URL) -> (kind: Component?, refusal: String?) {
         if KosmicKrispLibrary.looksLikeBuild(url) { return (.kosmicKrisp, nil) }
-        if url.pathExtension.lowercased() == "dylib" { return (.moltenVK, nil) }
+        if url.pathExtension.lowercased() == "dylib" {
+            return (nil, "Only KosmicKrisp drivers can be added. CrossOver keeps its existing MoltenVK.")
+        }
         guard isArchive(url) else { return (nil, nil) }
         let name = url.lastPathComponent
         guard let listing = listing(of: url) else { return (nil, "\(name) is damaged or didn't finish downloading. Download it again.") }
         func holds(_ path: String) -> Bool { listing.range(of: path, options: [.caseInsensitive, .literal]).location != NSNotFound }
-        // CrossOver and toolkits hold a d3d11.dll or a MoltenVK too, but are neither.
+        // Check app and toolkit markers before matching individual DLLs.
         if holds("d3dmetal.framework/") || holds("contents/sharedsupport/crossover/") {
             return (nil, holds("contents/sharedsupport/crossover/")
                 ? "\(name) is a CrossOver download. Unzip it, move CrossOver to Applications and open it once, then choose it here."
                 : "\(name) isn't Apple's disk image. Choose the Game Porting Toolkit .dmg instead.")
         }
         if holds(KosmicKrispLibrary.driverName) { return (.kosmicKrisp, nil) }
-        if holds("libmoltenvk.dylib") { return (.moltenVK, nil) }
+        if holds("libmoltenvk.dylib") { return (nil, "CrossOver keeps its existing MoltenVK. Choose a KosmicKrisp build.") }
         if holds("winemetal.dll") { return (.dxmt, nil) }
         return (holds("d3d11.dll") ? .dxvk : nil, nil)
     }
@@ -158,9 +153,8 @@ extension PatchEngine {
         [".tar.gz", ".tgz", ".tar", ".tar.xz", ".zip"].contains(where: url.lastPathComponent.lowercased().hasSuffix)
     }
 
-    /// The paths in an archive. Nil when it can't be read.
     nonisolated private static func listing(of archive: URL) -> NSString? {
-        // unzip reads the index at the end of a .zip, which tar goes through the whole file for.
+        // Use the ZIP index to avoid scanning the entire archive.
         let zip = archive.pathExtension.lowercased() == "zip"
         guard let result = try? Shell.run(zip ? "/usr/bin/unzip" : "/usr/bin/tar", [zip ? "-Z1" : "-tf", archive.path], timeout: 30),
               result.status == 0 else { return nil }

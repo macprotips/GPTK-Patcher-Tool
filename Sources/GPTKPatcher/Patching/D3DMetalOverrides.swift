@@ -1,6 +1,6 @@
 import Foundation
 
-/// Settings that make a bottle or game load D3DMetal from its own path, so a patch wouldn't reach it.
+/// Custom framework paths can bypass the patched toolkit.
 enum D3DMetalOverrides {
     static let key = "D3DMETAL_FRAMEWORK_PATH"
     /// Set to 3, it loads CrossOver's own copy of D3DMetal 3.
@@ -33,7 +33,7 @@ enum D3DMetalOverrides {
         guard value.hasPrefix("/") else { return unknown }
         let file = URL(fileURLWithPath: value).resolvingSymlinksInPath()
         guard (try? file.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true else { return unknown }
-        let slices = Set(MoltenVKLibrary.architectures(of: file))
+        let slices = Set(MachO.architectures(of: file))
         guard !slices.isEmpty else { return unknown }
         if !slices.contains("arm64") {
             return "This path points to an Intel-only framework. D3DMetal can fail when this bottle uses ARM64. Remove it to use CrossOver's own."

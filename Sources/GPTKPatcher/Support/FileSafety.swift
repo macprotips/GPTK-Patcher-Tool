@@ -1,13 +1,12 @@
 import Foundation
 
 enum FileSafety {
-    /// True for a broken link too, which FileManager calls missing.
+    /// Include dangling symlinks that FileManager reports as missing.
     static func exists(_ url: URL) -> Bool {
         FileManager.default.fileExists(atPath: url.path)
             || (try? url.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true
     }
 
-    /// Whether a path stays inside a folder once links are followed.
     static func contains(_ child: URL, in parent: URL) -> Bool {
         let root = parent.resolvingSymlinksInPath().standardizedFileURL.path
         let path = child.resolvingSymlinksInPath().standardizedFileURL.path
@@ -20,7 +19,6 @@ enum FileSafety {
         }
     }
 
-    /// Whether a name can be used as a file name.
     static func isSafeComponent(_ value: String) -> Bool {
         !value.isEmpty && value != "." && value != ".."
             && value.rangeOfCharacter(from: CharacterSet(charactersIn: "/\\:").union(.controlCharacters)) == nil

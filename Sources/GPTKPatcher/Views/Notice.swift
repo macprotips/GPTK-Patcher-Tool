@@ -1,6 +1,5 @@
 import SwiftUI
 
-/// A message that needs attention, in a tinted box, with an optional button and content underneath.
 struct Notice<Action: View, Extra: View>: View {
     enum Kind {
         case info, warning, success
@@ -30,7 +29,6 @@ struct Notice<Action: View, Extra: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            // The button centres on the text; the icon stays on its first line.
             HStack(alignment: .center, spacing: 10) {
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
                     Image(systemName: symbol ?? kind.symbol)
@@ -70,7 +68,6 @@ extension Notice where Extra == EmptyView {
     }
 }
 
-/// A file being unpacked or added, and why the last one couldn't be used.
 struct TransferNotices: View {
     @Bindable var engine: PatchEngine
 
@@ -91,11 +88,10 @@ struct TransferNotices: View {
 
     private var importingWhat: String {
         engine.importingDXMT != nil ? "DXMT" : engine.importingDXVK != nil ? "DXVK"
-            : engine.importingVulkan != nil ? "the Vulkan build" : "the toolkit"
+            : engine.importingVulkan != nil ? "the KosmicKrisp build" : "the toolkit"
     }
 }
 
-/// The buttons along the bottom of a screen, under a line.
 struct Footer<Content: View>: View {
     /// The window's side margin, which the line extends across.
     let margin: CGFloat

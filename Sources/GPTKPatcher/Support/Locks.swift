@@ -1,7 +1,6 @@
 import Foundation
 
-/// Lets only one patch, import or settings change run at a time, in the window or on the command
-/// line. macOS releases it if the app crashes.
+/// Serialize patches, imports and settings edits across GUI and CLI processes.
 final class OperationLock {
     private var descriptor: Int32 = -1
     private static let stateLock = NSLock()
@@ -24,7 +23,9 @@ final class OperationLock {
 
     func unlock() {
         if descriptor >= 0 {
-            flock(descriptor, LOCK_UN); close(descriptor); descriptor = -1
+            flock(descriptor, LOCK_UN)
+            close(descriptor)
+            descriptor = -1
             Self.stateLock.withLock { Self.held -= 1 }
         }
     }
@@ -32,8 +33,7 @@ final class OperationLock {
     deinit { unlock() }
 }
 
-/// The lock CrossOver holds while it changes a bottle, such as converting its type. The file
-/// belongs to CrossOver, so it is never deleted.
+/// CrossOver owns this lock file. Release the lock without deleting it.
 final class BottleConfigLock {
     private var fd: Int32 = -1
 

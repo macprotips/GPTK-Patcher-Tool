@@ -1,9 +1,7 @@
 import Foundation
 
-/// Wine's loader folders in the temporary folder. Each is named after the loader's inode and links
-/// to ntdll.so by full path, so moving CrossOver leaves a broken one that Wine still tries to use.
+/// Moving CrossOver breaks absolute ntdll.so links in Wine’s cached loader directories.
 enum WineTemp {
-    /// Removes the broken folders and returns how many. Wine makes new ones at the next launch.
     @discardableResult
     static func removeBroken(in directory: URL = FileManager.default.temporaryDirectory) -> Int {
         let fm = FileManager.default

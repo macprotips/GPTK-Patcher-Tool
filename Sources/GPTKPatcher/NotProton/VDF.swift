@@ -1,6 +1,6 @@
 import Foundation
 
-/// Reads Valve's text format, and changes launch options without touching the rest of the file.
+/// Edit Steam launch options without reformatting the rest of the VDF file.
 enum VDF {
     private static let appsPath = ["userlocalconfigstore", "software", "valve", "steam", "apps"]
 
@@ -13,8 +13,12 @@ enum VDF {
         var i = text.startIndex
         while i < text.endIndex {
             switch text[i] {
-            case "{": result.append(.open(i)); i = text.index(after: i)
-            case "}": result.append(.close(i)); i = text.index(after: i)
+            case "{":
+                result.append(.open(i))
+                i = text.index(after: i)
+            case "}":
+                result.append(.close(i))
+                i = text.index(after: i)
             case "\"":
                 let start = text.index(after: i)
                 var j = start
@@ -114,9 +118,7 @@ enum VDF {
         editingLaunchOptions([(app, { _ in options })], in: text)
     }
 
-    /// The file with games' launch options changed, each from what it has now. Nil when the file has
-    /// no apps section, or when the result doesn't read back correctly. The file is read once
-    /// however many games change, since it is large.
+    /// Apply all edits in one pass. Reject missing app sections and failed round trips.
     static func editingLaunchOptions(_ edits: [Steam.Edit], in text: String) -> String? {
         let layout = layout(of: text)
         let scalars = text.unicodeScalars

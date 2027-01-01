@@ -1,32 +1,33 @@
 import Foundation
 
-/// `GPTKPatcher --cli …` runs a patch without the window. `--help` prints the usage.
 enum CommandLineTool {
     private static let usage = """
         usage: GPTKPatcher --cli <CrossOver.app> <toolkit.dmg | version | none> [destination.app]
                    [--in-place] [--notproton] [--replace] [--allow-downgrade] [--dxmt ARCHIVE|VERSION]
-                   [--moltenvk FILE|NAME] [--dxvk ARCHIVE|NAME] [--kosmickrisp FILE|NAME]
+                   [--dxvk ARCHIVE|NAME] [--kosmickrisp FILE|NAME | --remove-kosmickrisp]
                    [--fps N] [--hud] [--no-copy-env] [--bottle NAME]...
                GPTKPatcher --cli --repair <patched.app>
                GPTKPatcher --cli --quit-bottle <name> | --bottle-status <name>
 
-        Pass none as the toolkit to leave it alone and update only DXMT, DXVK or the Vulkan driver.
+        Pass none as the toolkit to leave it alone and change only DXMT, DXVK or KosmicKrisp.
         --allow-downgrade approves a compatible older GPTK for this command, including linked
         runners when using --notproton. All compatibility and override checks still apply.
-        --kosmickrisp makes every game in the patched CrossOver use KosmicKrisp; --moltenvk
-        takes it out again. --notproton patches the CrossOver NotProton uses in place, as the
+        --kosmickrisp enables KosmicKrisp for supported bottles. --remove-kosmickrisp switches
+        back to the existing MoltenVK driver. --notproton patches the CrossOver NotProton uses in place, as the
         window does: games turn KosmicKrisp on one by one, and NotProton's copy is updated.
 
         """
 
-    /// Exit code for a command that was typed wrong.
     private static let badUsage: Int32 = 64
 
     static func runAndExit() -> Never {
         // Keeps the log in order with errors when the output is redirected.
         setvbuf(stdout, nil, _IOLBF, 0)
         let args = CommandLine.arguments.dropFirst().filter { $0 != "--cli" }
-        if args.contains("--help") || args.contains("-h") { print(usage, terminator: ""); exit(0) }
+        if args.contains("--help") || args.contains("-h") {
+            print(usage, terminator: "")
+            exit(0)
+        }
         if args.contains("--repair") {
             guard args.count == 2, args[0] == "--repair", !args[1].hasPrefix("-") else {
                 fail("Use --repair with exactly one patched app path.", status: badUsage)
@@ -65,7 +66,10 @@ enum CommandLineTool {
             let matches = try BottleEnv.editableBottles().filter { $0.name == name }
             guard matches.count <= 1 else { fail("multiple bottles named \(name)") }
             guard let bottle = matches.first else { fail("no bottle named \(name)") }
-            guard let running = try BottleEnv.runningBottle(for: bottle) else { print("Nothing from the \(name) bottle is running."); exit(0) }
+            guard let running = try BottleEnv.runningBottle(for: bottle) else {
+                print("Nothing from the \(name) bottle is running.")
+                exit(0)
+            }
             print("\(dryRun ? "Running in" : "Ending") \(name): server \(running.serverPID.map(String.init) ?? "none"), \(running.clientPIDs.count) program(s)\(running.isStale ? ", stale session" : ""), pids \(running.clientPIDs.map(String.init).joined(separator: " "))")
             if dryRun { exit(0) }
             do { try BottleEnv.quit([running]) }
@@ -83,7 +87,8 @@ enum CommandLineTool {
         var hud = false, storeInCopy = true
         var fps: Int?
         var bottles: [String] = []
-        var dxmt, moltenVK, dxvk, kosmicKrisp: String?
+        var dxmt, dxvk, kosmicKrisp: String?
+        var removeKosmicKrisp = false
 
         init(_ args: [String]) {
             var rest = args[...]
@@ -96,7 +101,9 @@ enum CommandLineTool {
                 case "--allow-downgrade": allowDowngrade = true
                 case "--replace": replace = true
                 case "--in-place": inPlace = true
-                case "--notproton": notProton = true; inPlace = true
+                case "--notproton":
+                    notProton = true
+                    inPlace = true
                 case "--hud": hud = true
                 case "--no-copy-env": storeInCopy = false
                 case "--fps":
@@ -104,7 +111,8 @@ enum CommandLineTool {
                     guard let cap = Int(value(issue)), cap > 0 else { fail(issue, status: badUsage) }
                     fps = cap
                 case "--dxmt": dxmt = value("--dxmt needs a .tar.gz archive or an imported version")
-                case "--moltenvk": moltenVK = value("--moltenvk needs a .dylib, an archive, or an imported build name")
+                case "--moltenvk": fail("MoltenVK replacement is no longer supported.", status: badUsage)
+                case "--remove-kosmickrisp": removeKosmicKrisp = true
                 case "--dxvk": dxvk = value("--dxvk needs a release archive or an imported build name")
                 case "--kosmickrisp": kosmicKrisp = value("--kosmickrisp needs a build, its archive, or an imported build name")
                 case "--bottle": bottles.append(value("--bottle needs a bottle name"))
@@ -120,7 +128,7 @@ enum CommandLineTool {
             if notProton, fps != nil || hud || !bottles.isEmpty {
                 fail("--fps, --hud and --bottle change CrossOver's settings, which NotProton doesn't read", status: badUsage)
             }
-            if moltenVK != nil, kosmicKrisp != nil { fail("pass --moltenvk or --kosmickrisp, not both", status: badUsage) }
+            if removeKosmicKrisp, kosmicKrisp != nil { fail("choose either --remove-kosmickrisp or --kosmickrisp", status: badUsage) }
         }
     }
 
@@ -136,7 +144,6 @@ enum CommandLineTool {
                 let lock = try OperationLock()
                 defer { lock.unlock() }
                 if try NotProton.update(from: result, approved: request.approvedRunners) { print("Updated NotProton's copy.") }
-                if let games = request.moltenVK?.catalogue?.games { print("\(games) still need their launch options. Add them from the app.") }
             }
             print(result.path)
             exit(0)
@@ -167,11 +174,6 @@ enum CommandLineTool {
                              notFoundHint: " Pass a .tar.gz to import one.") {
             try DXMTLibrary.importArchive($0, token: token) { print($0) }
         }
-        let moltenVK = try build("MoltenVK", options.moltenVK, stored: MoltenVKLibrary.all(), names: { [$0.name] },
-                                 canImport: MoltenVKLibrary.looksLikeBuild,
-                                 wrongFile: "isn't a MoltenVK build. Pass a libMoltenVK.dylib or the archive it came in.") {
-            try MoltenVKLibrary.importBuild($0, token: token) { print($0) }
-        }
         let dxvk = try build("DXVK", options.dxvk, stored: DXVKLibrary.list(), names: { [$0.name, $0.displayName] },
                              canImport: { FileSafety.exists($0) && PatchEngine.kind(of: $0) == .dxvk },
                              wrongFile: "isn't a DXVK release archive.") {
@@ -184,7 +186,7 @@ enum CommandLineTool {
             try KosmicKrispLibrary.importBuild($0, token: token) { print($0) }
         }
         var request = PatchRequest(
-            crossOver: crossOver, toolkit: toolkit, dxmt: dxmt, moltenVK: moltenVK,
+            crossOver: crossOver, toolkit: toolkit, dxmt: dxmt, removeKosmicKrisp: options.removeKosmicKrisp,
             dxvk: dxvk, kosmicKrisp: kosmicKrisp, kosmicKrispEverywhere: !options.notProton,
             mode: options.inPlace ? .inPlace : .copy, moveToApplications: !options.notProton,
             destination: URL(fileURLWithPath: options.positional[options.inPlace ? 0 : 2]),
@@ -205,8 +207,8 @@ enum CommandLineTool {
         let argument = options.positional[1]
         if argument.lowercased() == "none" {
             if options.allowDowngrade, !options.notProton { fail("--allow-downgrade requires an explicit toolkit.", status: badUsage) }
-            guard options.dxmt != nil || options.moltenVK != nil || options.dxvk != nil || options.kosmicKrisp != nil else {
-                fail("with a toolkit of 'none' you must pass --dxmt, --dxvk, --moltenvk or --kosmickrisp", status: badUsage)
+            guard options.dxmt != nil || options.removeKosmicKrisp || options.dxvk != nil || options.kosmicKrisp != nil else {
+                fail("with a toolkit of 'none' you must pass --dxmt, --dxvk, --kosmickrisp or --remove-kosmickrisp", status: badUsage)
             }
             return nil
         }
@@ -229,7 +231,6 @@ enum CommandLineTool {
         return bottles
     }
 
-    /// The build an option names: a file to import, or one already in the library.
     private static func build<Build>(_ kind: String, _ argument: String?, stored: @autoclosure () -> [Build],
                                      names: (Build) -> [String], canImport: (URL) -> Bool, wrongFile: String,
                                      notFoundHint: String = "", importing: (URL) throws -> Build) throws -> Build? {

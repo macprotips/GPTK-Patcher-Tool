@@ -34,6 +34,10 @@ extension StabilityTests {
     func testDocumentedHostRequirementsOverrideLowerFrameworkMinimum() {
         let sonoma = OperatingSystemVersion(majorVersion: 14, minorVersion: 7, patchVersion: 0)
         let sequoia = OperatingSystemVersion(majorVersion: 15, minorVersion: 0, patchVersion: 0)
+        for invalid in ["", "15..1", "15.-1", "15.2.0.1", "15.beta"] {
+            let issue = Toolkit.compatibilityIssue(version: "4.0b4", minimumOS: invalid, running: sequoia, appleSilicon: true)
+            XCTAssertTrue(issue?.contains("unreadable") == true, invalid)
+        }
         for version in ["4.0b3", "4.0b4"] {
             XCTAssertNotNil(Toolkit.compatibilityIssue(version: version, minimumOS: "14.0", running: sonoma, appleSilicon: true))
             XCTAssertNil(Toolkit.compatibilityIssue(version: version, minimumOS: "14.0", running: sequoia, appleSilicon: true))
@@ -238,7 +242,7 @@ extension StabilityTests {
         XCTAssertTrue(try XCTUnwrap(D3DMetalSafety.replacementIssue(kit.lib, replacing: app.gptkDirectory())).contains("arm64"))
         for cpu in [UInt8(7), UInt8(12)] {
             try Data([0xce, 0xfa, 0xed, 0xfe, cpu, 0, 0, 0]).write(to: library)
-            XCTAssertTrue(MoltenVKLibrary.architectures(of: library).isEmpty)
+            XCTAssertTrue(MachO.architectures(of: library).isEmpty)
         }
     }
 

@@ -1,7 +1,6 @@
 import Foundation
 
-/// D3DMetal's `D3DM_MTL4` switch. Leaving it out means the toolkit's default, so off has to be
-/// written as "0".
+/// An absent D3DM_MTL4 uses the toolkit default. Explicitly disabling it requires 0.
 enum Metal4Mode: String, CaseIterable, Identifiable {
     case automatic, on, off
     var id: String { rawValue }
@@ -14,7 +13,6 @@ enum Metal4Mode: String, CaseIterable, Identifiable {
         }
     }
 
-    /// The value to store, or nil to remove the line.
     var storedValue: String? {
         switch self {
         case .automatic: return nil
@@ -59,19 +57,14 @@ enum DXMTConfig {
     }
 }
 
-/// The settings a patch writes, app-wide or for a bottle.
 struct GraphicsSettings: Sendable, Equatable {
     var fpsCap: Int? = nil
     var metalHUD = false
-    /// What the installed MoltenVK build's games need. Empty when none was installed.
-    var moltenVK: [String: String] = [:]
     var storeInCopy = true
 
-    /// Every key this can write, with nil for one that wasn't asked for.
     var assignments: [(key: String, value: String?)] {
         [("D3DM_MAX_FPS", fpsCap.map(String.init)),
          ("MTL_HUD_ENABLED", metalHUD ? "1" : nil)]
-            + MoltenVKLibrary.allSettings.keys.sorted().map { ($0, moltenVK[$0]) }
     }
 
     var summary: String {
@@ -83,15 +76,9 @@ struct GraphicsSettings: Sendable, Equatable {
         changes.isEmpty ? "already set" : changes.joined(separator: ", ")
     }
 
-    /// Writes the settings to one config file and returns the keys that changed. Anything not set
-    /// here is left as it is. A bottle that sets a cap repeats the app-wide DXMT options, since DXMT
-    /// reads one string.
+    /// DXMT reads one option string. Preserve inherited options when setting a bottle cap.
     func apply(to conf: URL, inheriting defaults: URL? = nil) throws -> [String] {
-        // Removes what the last MoltenVK build's games needed, unless it was edited by hand.
-        let stale = moltenVK.isEmpty ? [:] : MoltenVKLibrary.allSettings.filter {
-            moltenVK[$0.key] == nil && CXConfig.value(of: $0.key, in: conf) == $0.value
-        }
-        var list = assignments.filter { $0.value != nil || stale[$0.key] != nil }
+        var list = assignments.filter { $0.value != nil }
         // DXMT has its own cap, so both are set.
         if let fpsCap {
             let own = DXMTConfig.otherOptions(in: CXConfig.value(of: "DXMT_CONFIG", in: conf))
@@ -103,7 +90,6 @@ struct GraphicsSettings: Sendable, Equatable {
     }
 }
 
-/// The settings in the options popover, as one config file has them.
 struct GraphicsOptions: Equatable, Sendable {
     var fpsEnabled = false
     var fpsValue = 60
@@ -111,8 +97,7 @@ struct GraphicsOptions: Equatable, Sendable {
     var metal4 = Metal4Mode.automatic
     /// Other DXMT options set in this file, kept through every change and a reset.
     var dxmtOptions: [String] = []
-    /// The same from the app-wide file. DXMT reads one string, so a bottle that sets a cap has to
-    /// repeat these or lose them.
+    /// App-wide DXMT options inherited by this bottle.
     var inheritedDXMTOptions: [String] = []
 
     static func load(from conf: URL, inheriting defaults: URL? = nil) -> GraphicsOptions {
@@ -135,7 +120,6 @@ struct GraphicsOptions: Equatable, Sendable {
     func changes(from saved: GraphicsOptions) -> [(String, String?)] {
         var result: [(String, String?)] = []
         if fpsEnabled != saved.fpsEnabled || (fpsEnabled && fpsValue != saved.fpsValue) {
-            // D3DMetal reads the first and DXMT the second.
             result.append(("D3DM_MAX_FPS", fpsEnabled ? String(fpsValue) : "0"))
             result.append(("DXMT_CONFIG", DXMTConfig.string(keeping: inheritedDXMTOptions + dxmtOptions,
                                                             frameRate: fpsEnabled ? fpsValue : 0)))

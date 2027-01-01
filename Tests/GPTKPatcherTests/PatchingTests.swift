@@ -35,7 +35,12 @@ extension StabilityTests {
 
     func testAPatchThatSkipsTheToolkitKeepsWhatTheAppAlreadyCarries() throws {
         let (app, kit) = try fixture()
-        let first = try PatchJob(request: request(app, kit, moltenVK: try moltenVKBuild()), log: { _ in }).run()
+        let first = try PatchJob(request: request(app, kit), log: { _ in }).run()
+        let receipt = first.appendingPathComponent(PatchedAppRegistry.receiptPath)
+        var legacy = try XCTUnwrap(PatchReceipt.read(receipt))
+        legacy.moltenVKBuild = "legacy"
+        try legacy.write(to: receipt)
+        try Shell.check("/usr/bin/codesign", ["--force", "--sign", "-", first.path])
 
         // DXMT only, on an app that already has a patched toolkit and a MoltenVK build.
         let result = try PatchJob(request: request(CrossOverBundle(url: first), nil, mode: .inPlace,
@@ -43,8 +48,9 @@ extension StabilityTests {
         try assertSigned(result)
         // Lists everything the app carries. The fixture's MoltenVK has no version to show.
         XCTAssertEqual(result.lastPathComponent, "Patched.app", "patching in place never renames")
-        XCTAssertEqual(PatchJob.nameComponent(for: try XCTUnwrap(PatchReceipt.read(result.appendingPathComponent(PatchedAppRegistry.receiptPath)))),
-                       "GPTK 4.0b2, DXMT 0.80, MoltenVK")
+        let receiptURL = result.appendingPathComponent(PatchedAppRegistry.receiptPath)
+        let updated = try XCTUnwrap(PatchReceipt.read(receiptURL))
+        XCTAssertEqual(updated.componentSummary, "GPTK 4.0b2, DXMT 0.80, MoltenVK")
         XCTAssertEqual(try CrossOverBundle(url: result).installedD3DMetalVersion, "4.0b2")
         XCTAssertTrue(try CrossOverBundle(url: result).hasPatchBackup, "the app must still be repairable")
         let json = try XCTUnwrap(JSONSerialization.jsonObject(
@@ -107,31 +113,29 @@ extension StabilityTests {
     func testRepatchWithTheSameExtrasLeavesThemUntouched() throws {
         let (app, kit) = try fixture()
         let dxmt = try dxmtBuild("0.80")
-        let mvk = try moltenVKBuild()
-        let first = try PatchJob(request: request(app, kit, dxmt: dxmt, moltenVK: mvk), log: { _ in }).run()
+        let first = try PatchJob(request: request(app, kit, dxmt: dxmt), log: { _ in }).run()
 
         // Only the toolkit changes.
         let newer = Toolkit(version: "4.1", lib: try payloadLib("4.1"), importedAt: Date(),
                             minimumOS: "14.0", sourceName: "newer.dmg")
         var lines: [String] = []
         let result = try PatchJob(request: request(CrossOverBundle(url: first), newer, mode: .inPlace,
-                                                   dxmt: dxmt, moltenVK: mvk), log: { lines.append($0) }).run()
+                                                   dxmt: dxmt), log: { lines.append($0) }).run()
         try assertSigned(result)
         XCTAssertEqual(D3DMetalInfo.read(inLib: try CrossOverBundle(url: result).gptkDirectory()).version, "4.1")
         XCTAssertTrue(lines.contains { $0.contains("DXMT 0.80 is already installed") }, lines.joined(separator: "\n"))
-        XCTAssertTrue(lines.contains { $0.contains("is already installed") && $0.contains(mvk.name) }, lines.joined(separator: "\n"))
         XCTAssertFalse(fm.fileExists(atPath: dxmtDir(result).deletingLastPathComponent()
             .appendingPathComponent(".dxmt.new").path))
         XCTAssertEqual(try Data(contentsOf: dxmtDir(result).appendingPathComponent("x86_64-windows/d3d11.dll")),
                        Data("build-0.80".utf8))
         for slot in mvkSlots(result) {
-            XCTAssertTrue(fm.fileExists(atPath: slot.appendingPathExtension("stock").path))
+            XCTAssertFalse(fm.fileExists(atPath: slot.appendingPathExtension("stock").path))
         }
         let json = try XCTUnwrap(JSONSerialization.jsonObject(
             with: try Data(contentsOf: result.appendingPathComponent(PatchedAppRegistry.receiptPath))) as? [String: Any])
         XCTAssertEqual(json["dxmtVersion"] as? String, "0.80")
-        XCTAssertEqual(json["moltenVKBuild"] as? String, mvk.name)
-        XCTAssertEqual((json["moltenVKSlots"] as? [String])?.count, 2)
+        XCTAssertNil(json["moltenVKBuild"])
+        XCTAssertNil(json["moltenVKSlots"])
     }
 
     func testRepatchWithADifferentDXMTStillSwapsIt() throws {
@@ -231,8 +235,7 @@ extension StabilityTests {
         try fm.copyItem(at: kit.lib, to: gptk)
         try fm.createDirectory(at: staged, withIntermediateDirectories: false)
         // Even a patch that leaves GPTK alone puts it right.
-        let build = try moltenVKBuild()
-        let result = try PatchJob(request: request(patched, nil, mode: .inPlace, moltenVK: build), log: { _ in }).run()
+        let result = try PatchJob(request: request(patched, nil, mode: .inPlace, dxmt: try dxmtBuild("0.80")), log: { _ in }).run()
         let after = try CrossOverBundle(url: result).gptkDirectory()
         XCTAssertEqual(try String(contentsOf: after.appendingPathComponent("marker"), encoding: .utf8), "finished")
         let folder = after.deletingLastPathComponent()
@@ -316,8 +319,8 @@ extension StabilityTests {
         let patched = try CrossOverBundle(url: result)
         XCTAssertEqual(patched.version, app.version)
         let beforeLib = try app.gptkDirectory(), afterLib = try patched.gptkDirectory()
-        let beforeArch = Set(MoltenVKLibrary.architectures(of: beforeLib.appendingPathComponent(D3DMetalSafety.framework)))
-        let afterArch = Set(MoltenVKLibrary.architectures(of: afterLib.appendingPathComponent(D3DMetalSafety.framework)))
+        let beforeArch = Set(MachO.architectures(of: beforeLib.appendingPathComponent(D3DMetalSafety.framework)))
+        let afterArch = Set(MachO.architectures(of: afterLib.appendingPathComponent(D3DMetalSafety.framework)))
         XCTAssertTrue(beforeArch.isSubset(of: afterArch))
         for sub in ["wine/aarch64-windows", "wine/aarch64-unix"] {
             for name in (try? fm.contentsOfDirectory(atPath: beforeLib.appendingPathComponent(sub).path)) ?? [] {

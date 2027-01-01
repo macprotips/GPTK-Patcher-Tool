@@ -1,6 +1,5 @@
 import Foundation
 
-/// Finding what is running in a bottle or from a CrossOver, and quitting it.
 extension BottleEnv {
     /// A bottle with Wine processes still alive: its wineserver, or programs left from a session.
     struct RunningBottle: Sendable {
@@ -18,7 +17,6 @@ extension BottleEnv {
 
     struct AppProcess: Hashable, Sendable {
         let pid: Int32
-        /// The program's file name: `services.exe`, not its whole Windows path.
         let name: String
         let seconds: Int
         var identity: Identity?
@@ -66,8 +64,7 @@ extension BottleEnv {
             && path.hasPrefix(canonicalPath(home.appendingPathComponent("Applications/CrossOver")) + "/")
     }
 
-    /// Read the process list once for all bottles. A Menu Helper can outlive its server and have
-    /// no WINEPREFIX. Match it by the bottle or server files it still holds open.
+    /// Steam helpers can outlive Wine and lack WINEPREFIX. Match their open bottle files.
     static func scan(_ prefixes: [URL], owner: String? = nil,
                      home: URL = FileManager.default.homeDirectoryForCurrentUser) throws -> [RunningBottle] {
         guard !prefixes.isEmpty else { return [] }
@@ -203,11 +200,30 @@ extension BottleEnv {
     static func quit(_ bottles: [RunningBottle], owner: String? = nil,
                      home: URL = FileManager.default.homeDirectoryForCurrentUser) throws {
         let prefixes = bottles.map(\.prefix)
+        try quitSessions {
+            try scan(prefixes, owner: owner, home: home)
+        }
+    }
+
+    /// An incomplete scan never counts as quiet. Recheck identity before each signal.
+    static func quitSessions(scan: () throws -> [RunningBottle]) throws {
         var quiet = false
         var attempts = 0
+        var retries = 2
+        var pending = Set<Identity>()
         while true {
-            let running = try scan(prefixes, owner: owner, home: home)
-            if running.isEmpty {
+            let running: [RunningBottle]
+            do {
+                running = try scan()
+            } catch {
+                guard retries > 0 else { throw error }
+                retries -= 1
+                quiet = false
+                Thread.sleep(forTimeInterval: 0.3)
+                continue
+            }
+            pending = pending.filter(\.current)
+            if running.isEmpty && pending.isEmpty {
                 if quiet { return }
                 quiet = true
             } else {
@@ -216,13 +232,14 @@ extension BottleEnv {
                 }
                 attempts += 1
                 quiet = false
-                end(Set(running.flatMap { $0.servers.union($0.clients) }))
+                let targets = Set(running.flatMap { $0.servers.union($0.clients) })
+                pending.formUnion(targets)
+                if !targets.isEmpty { end(targets) }
             }
             Thread.sleep(forTimeInterval: 0.3)
         }
     }
 
-    /// Asks each process to stop, and ends any still there a few seconds later.
     static func end(_ targets: Set<Identity>) {
         targets.forEach { $0.signal(SIGTERM) }
         waitForExit(targets, seconds: 2)
@@ -257,8 +274,7 @@ extension BottleEnv {
         }
     }
 
-    /// The files each process holds open, or nil when `lsof` failed. -nP skips looking up a name
-    /// for every network connection, which can take minutes.
+    /// Use -nP to avoid blocking on network lookups during a process scan.
     private static func openFiles(of pids: [Int32]) -> [Int32: [Substring]]? {
         guard let output = try? Shell.run("/usr/sbin/lsof", ["-nP", "-Fpn", "-p", pids.map(String.init).joined(separator: ",")],
                                           timeout: 10) else { return nil }
@@ -273,7 +289,6 @@ extension BottleEnv {
         return files
     }
 
-    /// `ps` elapsed time, `[[dd-]hh:]mm:ss`, in seconds.
     static func elapsedSeconds(_ text: String) -> Int {
         let dayParts = text.split(separator: "-")
         let days = dayParts.count == 2 ? Int(dayParts[0]) ?? 0 : 0

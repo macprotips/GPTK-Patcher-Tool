@@ -1,7 +1,6 @@
 import Foundation
 
 enum D3DMetalInfo {
-    /// Reads the D3DMetal framework version (and its minimum macOS) from a GPTK `lib` folder.
     static func read(inLib lib: URL) -> (version: String?, minimumOS: String?) {
         let resources = lib.appendingPathComponent("external/D3DMetal.framework/Versions/A/Resources")
         var version: String?
@@ -20,8 +19,7 @@ enum D3DMetalInfo {
 }
 
 enum D3DMetalVersion {
-    /// Compares versions such as "4.0b2", where a release comes after its betas. Nil when either
-    /// can't be read.
+    /// Final releases sort after their betas. Malformed versions are incomparable.
     static func compare(_ candidate: String, to installed: String) -> ComparisonResult? {
         func parts(_ value: String) -> (numbers: [Int], beta: Int?)? {
             guard value.range(of: #"^[0-9]+(?:\.[0-9]+)*(?:b[0-9]+)?$"#, options: .regularExpression) != nil else { return nil }

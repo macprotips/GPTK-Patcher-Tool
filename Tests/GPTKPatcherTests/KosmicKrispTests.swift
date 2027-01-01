@@ -1,23 +1,7 @@
 import XCTest
 @testable import GPTKPatcher
 
-/// DXVK and KosmicKrisp.
 extension StabilityTests {
-    private var version1: String { "DxvkInstance::createInstance: Failed to create Vulkan 1.1 instance" }
-
-    private func dxvkLibrary() -> URL { root.appendingPathComponent("dxvk-library") }
-
-    private func addStockDXVK(to app: CrossOverBundle) throws {
-        for arch in ["x86_64-windows", "i386-windows"] {
-            for file in ["d3d9.dll", "d3d10.dll", "d3d10_1.dll", "d3d10core.dll", "d3d11.dll"] {
-                _ = try write("stock-\(arch)-\(file)", "CrossOver.app/Contents/SharedSupport/CrossOver/lib/dxvk/\(arch)/\(file)")
-            }
-        }
-        try Shell.check("/usr/bin/codesign", ["--force", "--sign", "-", app.url.path])
-    }
-
-    private func dxvkDir(_ app: URL) -> URL { app.appendingPathComponent("Contents/SharedSupport/CrossOver/lib/dxvk") }
-
     /// A stand-in driver for one architecture, with a version as Mesa writes it.
     private func half(_ arch: String, git: String = "738cc953de") throws -> URL {
         let folder = root.appendingPathComponent("kosmickrisp-\(arch)-\(git)")
@@ -27,129 +11,6 @@ extension StabilityTests {
         try Shell.check("/usr/bin/xcrun", ["clang", "-dynamiclib", "-arch", arch, code.path, "-o",
                                            folder.appendingPathComponent(KosmicKrispLibrary.driverName).path])
         return folder
-    }
-
-    func testDXVKReleasesAreStoredTheWayCrossOverLoadsThem() throws {
-        // Upstream 2.x: x64 and x32, its own dxgi, and nothing marked for Wine.
-        let upstream = try DXVKLibrary.importArchive(try release("dxvk-3.1.1", [
-            "x64/d3d11.dll": dll("Vulkan 1.3"), "x64/dxgi.dll": dll("dxgi"), "x64/d3d9.dll": dll("d3d9"),
-            "x32/d3d11.dll": dll("Vulkan 1.3"), "x32/dxgi.dll": dll("dxgi"),
-        ]), directory: dxvkLibrary()) { _ in }
-        XCTAssertFalse(upstream.runsOnMoltenVK)
-        XCTAssertEqual(upstream.displayName, "DXVK 3.1.1")
-        for file in ["x86_64-windows/d3d11.dll", "x86_64-windows/dxgi.dll", "x86_64-windows/d3d9.dll", "i386-windows/dxgi.dll"] {
-            let data = try Data(contentsOf: upstream.path.appendingPathComponent(file))
-            XCTAssertEqual(data[0x40..<0x50], DXVKLibrary.builtinMark, "\(file) is marked so Wine loads it")
-            XCTAssertEqual(data.prefix(0x40), dll("").prefix(0x40), "\(file): the header itself is untouched")
-        }
-
-        // A 1.x fork one folder deeper, with a dxgi.dll and a ddraw.dll to leave out.
-        let sarek = try DXVKLibrary.importArchive(try release("dxvk-sarek-1.14.1", [
-            "build/x64/d3d11.dll": dll(version1), "build/x64/dxgi.dll": dll("dxgi"),
-            "build/x32/d3d11.dll": dll(version1), "build/x32/ddraw.dll": dll("ddraw"),
-        ]), directory: dxvkLibrary()) { _ in }
-        XCTAssertTrue(sarek.runsOnMoltenVK)
-        XCTAssertEqual(sarek.displayName, "DXVK-Sarek 1.14.1")
-        XCTAssertEqual(try fm.contentsOfDirectory(atPath: sarek.path.appendingPathComponent("x86_64-windows").path), ["d3d11.dll"])
-        XCTAssertEqual(try fm.contentsOfDirectory(atPath: sarek.path.appendingPathComponent("i386-windows").path), ["d3d11.dll"])
-
-        // Already marked, like Gcenx's -builtin archives.
-        let marked = dll(version1, builtin: true)
-        let gcenx = try DXVKLibrary.importArchive(try release("dxvk-macOS-async-v1.10.3-20230507-repack-builtin", [
-            "x86_64-windows/d3d11.dll": marked,
-        ]), directory: dxvkLibrary()) { _ in }
-        XCTAssertEqual(gcenx.displayName, "DXVK-macOS 1.10.3")
-        XCTAssertEqual(try Data(contentsOf: gcenx.path.appendingPathComponent("x86_64-windows/d3d11.dll")), marked)
-        XCTAssertEqual(Set(DXVKLibrary.list(directory: dxvkLibrary()).map(\.name)),
-                       ["dxvk-3.1.1", "dxvk-sarek-1.14.1", "dxvk-macOS-async-v1.10.3-20230507-repack-builtin"])
-
-        XCTAssertThrowsError(try DXVKLibrary.importArchive(try release("not-dxvk", ["readme.txt": Data()]),
-                                                           directory: dxvkLibrary()) { _ in })
-    }
-
-    func testADXVK1BuildKeepsTheStockFilesItLeavesOut() throws {
-        let (app, _) = try fixture()
-        try addStockDXVK(to: app)
-        let build = try DXVKLibrary.importArchive(try release("dxvk-macOS-async-v1.10.3-20230507-repack-builtin", [
-            "x86_64-windows/d3d11.dll": dll(version1, builtin: true), "x86_64-windows/d3d10core.dll": dll("core", builtin: true),
-        ]), directory: dxvkLibrary()) { _ in }
-        var job = request(app, nil)
-        job.dxvk = build
-        let result = try PatchJob(request: job, log: { _ in }).run()
-        try assertSigned(result)
-        let dir = dxvkDir(result)
-        XCTAssertEqual(try Data(contentsOf: dir.appendingPathComponent("x86_64-windows/d3d11.dll")), dll(version1, builtin: true))
-        XCTAssertEqual(try String(contentsOf: dir.appendingPathComponent("x86_64-windows/d3d9.dll"), encoding: .utf8),
-                       "stock-x86_64-windows-d3d9.dll", "Gcenx leaves d3d9 out; CrossOver's stays")
-        XCTAssertEqual(try String(contentsOf: dir.appendingPathComponent("i386-windows/d3d11.dll"), encoding: .utf8),
-                       "stock-i386-windows-d3d11.dll", "an architecture the build lacks is kept whole")
-        XCTAssertFalse(fm.fileExists(atPath: dir.appendingPathComponent("x86_64-windows/dxgi.dll").path))
-        XCTAssertEqual(try String(contentsOf: dir.deletingLastPathComponent().appendingPathComponent("dxvk.stock/x86_64-windows/d3d11.dll"),
-                                  encoding: .utf8), "stock-x86_64-windows-d3d11.dll")
-        let receipt = try XCTUnwrap(PatchReceipt.read(result.appendingPathComponent(PatchedAppRegistry.receiptPath)))
-        XCTAssertEqual(receipt.dxvkBuild, build.name)
-        XCTAssertEqual(try CrossOverBundle(url: result).installedDXVKVersion, nil, "a fake DLL carries no tag")
-    }
-
-    func testADXVK2BuildNeedsKosmicKrispAndLeavesTheOld1xFilesOut() throws {
-        let (app, _) = try fixture()
-        try addStockDXVK(to: app)
-        let build = try DXVKLibrary.importArchive(try release("dxvk-3.1.1", [
-            "x64/d3d11.dll": dll("Vulkan 1.3"), "x64/dxgi.dll": dll("dxgi"),
-        ]), directory: dxvkLibrary()) { _ in }
-        var job = request(app, nil)
-        job.dxvk = build
-        XCTAssertThrowsError(try PatchJob(request: job, log: { _ in }).run(), "MoltenVK cannot run it")
-        XCTAssertFalse(fm.fileExists(atPath: root.appendingPathComponent("Patched.app").path))
-
-        var (kk, support) = try kosmicKrisp()
-        job.kosmicKrispSupport = support
-        // Upstream KosmicKrisp lacks fillModeNonSolid, which upstream DXVK 2.x needs.
-        kk.runsDXVK2 = false
-        job.kosmicKrisp = kk
-        XCTAssertThrowsError(try PatchJob(request: job, log: { _ in }).run())
-        kk.runsDXVK2 = true
-        job.kosmicKrisp = kk
-        let result = try PatchJob(request: job, log: { _ in }).run()
-        let dir = dxvkDir(result).appendingPathComponent("x86_64-windows")
-        XCTAssertEqual(try fm.contentsOfDirectory(atPath: dir.path).sorted(), ["d3d11.dll", "dxgi.dll"],
-                       "CrossOver's 1.x d3d10.dll would not work with it; Wine's own does")
-    }
-
-    func testStockDXVK1103NeedsFillModeEvenThoughItRunsOnMoltenVK() throws {
-        let (app, _) = try fixture()
-        try addStockDXVK(to: app)
-        let dll = dxvkDir(app.url).appendingPathComponent("x86_64-windows/d3d11.dll")
-        try Data("cxaddon-1.10.3-1-25-g737aacd\0Failed to create Vulkan 1.1 instance".utf8).write(to: dll)
-        try Shell.check("/usr/bin/codesign", ["--force", "--sign", "-", app.url.path])
-        XCTAssertFalse(app.hasDXVK2)
-        XCTAssertTrue(app.dxvkNeedsFillModeNonSolid)
-        var (kk, support) = try kosmicKrisp()
-        kk.runsDXVK2 = false
-        var job = request(app, nil, mode: .inPlace)
-        job.kosmicKrisp = kk
-        job.kosmicKrispSupport = support
-        XCTAssertThrowsError(try PatchJob(request: job, log: { _ in }).run()) { error in
-            XCTAssertTrue(error.localizedDescription.contains("doesn't work with"), error.localizedDescription)
-        }
-        XCTAssertFalse(app.hasKosmicKrisp)
-        try assertSigned(app.url)
-    }
-
-    @MainActor
-    func testMoltenVKDoesNotBlockStockOrCustomDXVK1() throws {
-        let (app, _) = try fixture()
-        try addStockDXVK(to: app)
-        let dll = dxvkDir(app.url).appendingPathComponent("x86_64-windows/d3d11.dll")
-        try Data(("cxaddon-1.10.3-1-25-g737aacd\0" + version1).utf8).write(to: dll)
-        let engine = PatchEngine(bottles: [])
-        engine.crossOver = try CrossOverBundle(url: app.url)
-        engine.selectMoltenVK(try moltenVKBuild())
-        XCTAssertTrue(engine.isReady)
-        for (name, version) in [("dxvk-v1.10.3-async", "1.10.3"), ("dxvk-sarek-1.14.1", "1.14.1")] {
-            engine.selectDXVK(DXVKBuild(name: name, version: version, runsOnMoltenVK: true, path: root, importedAt: Date()))
-            XCTAssertTrue(engine.isReady, name)
-        }
     }
 
     func testTheTwoHalvesOfAKosmicKrispReleaseBecomeOneBuild() throws {
@@ -162,7 +23,7 @@ extension StabilityTests {
             XCTAssertEqual(KosmicKrispLibrary.list(directory: library).count, 1)
             for arch in order {
                 let folder = try XCTUnwrap(joined.folder(for: arch))
-                XCTAssertEqual(MoltenVKLibrary.architectures(of: folder.appendingPathComponent(KosmicKrispLibrary.driverName)), [arch])
+                XCTAssertEqual(MachO.architectures(of: folder.appendingPathComponent(KosmicKrispLibrary.driverName)), [arch])
                 XCTAssertEqual(try add(half(arch)), KosmicKrispLibrary.list(directory: library)[0], "added again, it is already there")
             }
             XCTAssertEqual(KosmicKrispLibrary.list(directory: library).count, 1)
@@ -210,7 +71,7 @@ extension StabilityTests {
         XCTAssertEqual(patched.kosmicKrispSlots.map(\.arch), ["x86_64", "arm64"])
         for slot in patched.kosmicKrispSlots {
             XCTAssertTrue(fm.fileExists(atPath: slot.switchFile.path))
-            XCTAssertEqual(MoltenVKLibrary.architectures(of: slot.folder.appendingPathComponent(KosmicKrispLibrary.driverName)), [slot.arch])
+            XCTAssertEqual(MachO.architectures(of: slot.folder.appendingPathComponent(KosmicKrispLibrary.driverName)), [slot.arch])
             XCTAssertFalse(fm.fileExists(atPath: slot.folder.appendingPathComponent("x86_64").path), "the other half stays out")
         }
         // An Intel-only build takes the ARM64 one out again.
@@ -218,49 +79,14 @@ extension StabilityTests {
         XCTAssertTrue(fm.fileExists(atPath: intel.kosmicKrispSlots[0].switchFile.path))
         XCTAssertFalse(fm.fileExists(atPath: intel.kosmicKrispSlots[1].switchFile.path))
         let again = try patch(both, intel)
-        let back = try PatchJob(request: request(again, nil, mode: .inPlace, moltenVK: try moltenVKBuild()), log: { _ in }).run()
+        let back = try PatchJob(request: request(again, nil, mode: .inPlace, removeKosmicKrisp: true), log: { _ in }).run()
         for slot in try CrossOverBundle(url: back).kosmicKrispSlots {
             XCTAssertFalse(fm.fileExists(atPath: slot.switchFile.path))
             XCTAssertFalse(fm.fileExists(atPath: slot.folder.path))
         }
     }
 
-    func testSikarugirDXVKRunsOnAKosmicKrispWithoutFillModeNonSolid() throws {
-        let (app, _) = try fixture()
-        try addStockDXVK(to: app)
-        var (kk, support) = try kosmicKrisp()
-        kk.runsDXVK2 = false
-        let build = try DXVKLibrary.importArchive(try release("dxvk-v3.2", [
-            "x64/d3d11.dll": dll("Vulkan 1.3 DXVK-Sikarugir"), "x64/dxgi.dll": dll("dxgi"),
-        ]), directory: dxvkLibrary()) { _ in }
-        XCTAssertTrue(build.bySikarugir)
-        XCTAssertFalse(build.needsFillModeNonSolid)
-        var job = request(app, nil)
-        job.dxvk = build
-        job.kosmicKrisp = kk
-        job.kosmicKrispSupport = support
-        try fm.removeItem(at: try PatchJob(request: job, log: { _ in }).run())
-
-        // Also refused when the upstream DXVK is already in the CrossOver.
-        let upstream = try DXVKLibrary.importArchive(try release("dxvk-3.2", [
-            "x64/d3d11.dll": dll("Vulkan 1.3"), "x64/dxgi.dll": dll("dxgi"),
-        ]), directory: dxvkLibrary()) { _ in }
-        XCTAssertTrue(upstream.needsFillModeNonSolid)
-        kk.runsDXVK2 = true
-        job.dxvk = upstream
-        job.kosmicKrisp = kk
-        let patched = try CrossOverBundle(url: try PatchJob(request: job, log: { _ in }).run())
-        XCTAssertTrue(patched.dxvkNeedsFillModeNonSolid)
-        kk.runsDXVK2 = false
-        var swap = request(patched, nil, mode: .inPlace)
-        swap.kosmicKrisp = kk
-        swap.kosmicKrispSupport = support
-        XCTAssertThrowsError(try PatchJob(request: swap, log: { _ in }).run()) {
-            XCTAssertTrue($0.localizedDescription.contains("doesn't work with"), $0.localizedDescription)
-        }
-    }
-
-    func testKosmicKrispGoesInBesideMoltenVKAndChoosingMoltenVKTakesItOut() throws {
+    func testKosmicKrispInstallAndRemovalLeaveMoltenVKAlone() throws {
         let (app, _) = try fixture()
         let moltenVK = try Data(contentsOf: mvkSlots(app.url)[0])
         let (build, support) = try kosmicKrisp()
@@ -285,13 +111,15 @@ extension StabilityTests {
         XCTAssertEqual(CXConfig.value(of: "KOSMICKRISP", in: patched.globalConfig), "1")
         XCTAssertEqual(PatchReceipt.read(result.appendingPathComponent(PatchedAppRegistry.receiptPath))?.kosmicKrispBuild, build.name)
 
-        let back = try PatchJob(request: request(patched, nil, mode: .inPlace, moltenVK: try moltenVKBuild()),
+        let back = try PatchJob(request: request(patched, nil, mode: .inPlace, removeKosmicKrisp: true),
                                 log: { _ in }).run()
         try assertSigned(back)
         let restored = try CrossOverBundle(url: back)
         XCTAssertFalse(fm.fileExists(atPath: restored.kosmicKrispSlots[0].switchFile.path))
         XCTAssertFalse(fm.fileExists(atPath: restored.kosmicKrispSlots[0].folder.path))
         XCTAssertNil(CXConfig.value(of: "KOSMICKRISP", in: restored.globalConfig))
+        XCTAssertEqual(try Data(contentsOf: mvkSlots(back)[0]), moltenVK)
+        XCTAssertFalse(fm.fileExists(atPath: mvkSlots(back)[0].appendingPathExtension("stock").path))
         XCTAssertNil(PatchReceipt.read(back.appendingPathComponent(PatchedAppRegistry.receiptPath))?.kosmicKrispBuild)
     }
 
@@ -310,35 +138,24 @@ extension StabilityTests {
         try assertSigned(app.url)
     }
 
-    /// DXVK 2.x would be left without a driver, unless a 1.x build goes in too.
-    func testMoltenVKIsRefusedWhileDXVK2NeedsKosmicKrisp() throws {
+    func testCancellationDuringKosmicKrispRemovalRestoresDriverAndSwitch() throws {
         let (app, _) = try fixture()
-        try addStockDXVK(to: app)
-        var (kk, support) = try kosmicKrisp()
-        kk.runsDXVK2 = true
-        let dxvk2 = try DXVKLibrary.importArchive(try release("dxvk-3.1.1", ["x64/d3d11.dll": dll("Vulkan 1.3")]),
-                                                  directory: dxvkLibrary()) { _ in }
+        let (build, support) = try kosmicKrisp()
         var job = request(app, nil, mode: .inPlace)
-        job.dxvk = dxvk2
-        job.kosmicKrisp = kk
+        job.kosmicKrisp = build
         job.kosmicKrispSupport = support
         job.kosmicKrispEverywhere = true
         let patched = try CrossOverBundle(url: try PatchJob(request: job, log: { _ in }).run())
-        XCTAssertTrue(patched.hasDXVK2)
-        XCTAssertEqual(PatchReceipt.read(patched.sharedSupport.appendingPathComponent(PatchedAppRegistry.receiptName))?.kosmicKrispRunsDXVK2, true)
-
-        let mvk = try moltenVKBuild()
-        XCTAssertThrowsError(try PatchJob(request: request(patched, nil, mode: .inPlace, moltenVK: mvk),
-                                          log: { _ in }).run())
-        XCTAssertTrue(patched.hasKosmicKrisp, "nothing was changed")
-
-        let dxvk1 = try DXVKLibrary.importArchive(try release("dxvk-sarek-1.14.1", ["x64/d3d11.dll": dll(version1)]),
-                                                  directory: dxvkLibrary()) { _ in }
-        var both = request(patched, nil, mode: .inPlace, moltenVK: mvk)
-        both.dxvk = dxvk1
-        let back = try CrossOverBundle(url: try PatchJob(request: both, log: { _ in }).run())
-        XCTAssertFalse(back.hasKosmicKrisp)
-        XCTAssertFalse(back.hasDXVK2)
+        let token = CancellationToken()
+        let removal = request(patched, nil, mode: .inPlace, removeKosmicKrisp: true)
+        XCTAssertThrowsError(try PatchJob(request: removal, log: { _ in }, onStep: {
+            if $0 == .signing { token.cancel() }
+        }, token: token).run())
+        XCTAssertTrue(token.isCancelled)
+        XCTAssertTrue(patched.hasKosmicKrisp)
+        XCTAssertEqual(CXConfig.value(of: "KOSMICKRISP", in: patched.globalConfig), "1")
+        XCTAssertEqual(PatchReceipt.read(patched.receiptURL)?.kosmicKrispBuild, build.name)
+        try assertSigned(patched.url)
     }
 
     /// KosmicKrisp that was added for NotProton is off until then.
@@ -406,18 +223,42 @@ extension StabilityTests {
         let result = try PatchJob(request: job, log: { _ in }).run()
         XCTAssertNil(CXConfig.value(of: "KOSMICKRISP", in: try CrossOverBundle(url: result).globalConfig),
                      "under NotProton each game turns it on")
+        // Older patch receipts listed replacement MoltenVK files. Leave the runner's own driver intact.
+        let receiptURL = result.appendingPathComponent(PatchedAppRegistry.receiptPath)
+        var receipt = try XCTUnwrap(PatchReceipt.read(receiptURL))
+        receipt.moltenVKBuild = "standard"
+        receipt.moltenVKSlots = ["Contents/SharedSupport/CrossOver/lib64/libMoltenVK.dylib"]
+        try receipt.write(to: receiptURL)
+        try Shell.check("/usr/bin/codesign", ["--force", "--sign", "-", result.path])
         XCTAssertTrue(try NotProton.update(from: result, in: runners, isRunning: { _ in false }))
+        let original = copy.appendingPathComponent("lib64/libMoltenVK.dylib")
+        XCTAssertEqual(try Data(contentsOf: original), Data("notproton's".utf8))
         XCTAssertEqual(try Data(contentsOf: copy.appendingPathComponent("lib/wine/x86_64-unix/libMoltenVK.dylib")), Data("switch".utf8))
         XCTAssertTrue(fm.fileExists(atPath: copy.appendingPathComponent("lib64/kosmickrisp/kosmickrisp_icd.json").path))
 
         let back = try PatchJob(request: request(try CrossOverBundle(url: result), nil, mode: .inPlace,
-                                                 moltenVK: try moltenVKBuild()), log: { _ in }).run()
+                                                 removeKosmicKrisp: true), log: { _ in }).run()
         XCTAssertTrue(try NotProton.update(from: back, in: runners, isRunning: { _ in false }))
+        XCTAssertEqual(try Data(contentsOf: original), Data("notproton's".utf8))
         XCTAssertFalse(fm.fileExists(atPath: copy.appendingPathComponent("lib/wine/x86_64-unix/libMoltenVK.dylib").path))
         XCTAssertFalse(fm.fileExists(atPath: copy.appendingPathComponent("lib64/kosmickrisp").path))
         XCTAssertEqual(try String(contentsOf: copy.appendingPathComponent("lib/wine/x86_64-unix/wine"), encoding: .utf8), "notproton's")
         let leftovers = try fm.subpathsOfDirectory(atPath: copy.path).filter { $0.hasSuffix(".new") || $0.hasSuffix(".old") }
         XCTAssertEqual(leftovers, [])
+    }
+
+    func testProbeRejectsAnIncompleteLoader() throws {
+        let source = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("kosmickrisp/probe.c")
+        let probe = root.appendingPathComponent("probe")
+        let stub = try write("int placeholder(void) { return 0; }", "stub.c")
+        let loader = root.appendingPathComponent(KosmicKrispLibrary.loaderName)
+        try Shell.check("/usr/bin/xcrun", ["clang", source.path, "-o", probe.path])
+        try Shell.check("/usr/bin/xcrun", ["clang", "-dynamiclib", stub.path, "-o", loader.path])
+
+        let result = try Shell.run(probe.path, [root.path])
+        XCTAssertEqual(result.status, 1)
+        XCTAssertTrue(result.stderr.contains("missing vkGetInstanceProcAddr"), result.stderr)
     }
 
     /// Builds the real switch and loads it as Wine does, with stand-in drivers that say who they are.
@@ -507,33 +348,5 @@ extension StabilityTests {
         try Shell.check("/usr/bin/codesign", ["--force", "--sign", "-", patched.url.path])
         _ = try PatchJob(request: request(try CrossOverBundle(url: patched.url), kit, mode: .inPlace), log: { _ in }).run()
         XCTAssertNil(try XCTUnwrap(PatchReceipt.read(receipt)).kosmicKrispBuild)
-    }
-
-    /// CrossOver's own DXVK is 1.10.3 too, and both custom MoltenVK builds are 1.4.2.
-    @MainActor func testOnlyTheBuildThatWasPutInCountsAsInstalled() throws {
-        let (app, _) = try fixture()
-        try addStockDXVK(to: app)
-        func dxvk(_ name: String) -> DXVKBuild { DXVKBuild(name: name, version: "1.10.3", runsOnMoltenVK: true, path: root, importedAt: Date()) }
-        let engine = PatchEngine(bottles: [])
-        engine.setCrossOver(app.url)
-        engine.selectedDXVK = dxvk("dxvk-v1.10.3-async")
-        XCTAssertFalse(engine.dxvkIsInstalled, "nothing was patched yet")
-
-        let standard = try moltenVKBuild(named: "standard", binary: "/usr/bin/true")
-        let patched = try PatchJob(request: request(app, nil, moltenVK: standard), log: { _ in }).run()
-        engine.setCrossOver(patched)
-        engine.selectedMoltenVK = standard
-        XCTAssertTrue(engine.vulkanIsInstalled)
-        engine.selectedMoltenVK = try moltenVKBuild(named: "detroit", binary: "/usr/bin/true")
-        XCTAssertFalse(engine.vulkanIsInstalled)
-
-        let receipt = patched.appendingPathComponent(PatchedAppRegistry.receiptPath)
-        var record = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: receipt)) as? [String: Any])
-        record["dxvkBuild"] = "dxvk-v1.10.3-async"
-        try JSONSerialization.data(withJSONObject: record).write(to: receipt)
-        engine.setCrossOver(patched)
-        XCTAssertTrue(engine.dxvkIsInstalled)
-        engine.selectedDXVK = dxvk("dxvk-macOS-v1.10.3")
-        XCTAssertFalse(engine.dxvkIsInstalled)
     }
 }

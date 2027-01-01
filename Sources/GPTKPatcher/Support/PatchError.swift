@@ -10,7 +10,6 @@ enum PatchError: LocalizedError {
     case io(String)
     /// Services a bottle left behind, which won't close by themselves.
     case leftoverServices(app: String)
-    /// CrossOver, or something it started, is still running.
     case stillRunning(String)
 
     var errorDescription: String? {

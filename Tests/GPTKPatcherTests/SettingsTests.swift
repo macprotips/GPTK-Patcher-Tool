@@ -91,7 +91,7 @@ extension StabilityTests {
 
     func testDefaultPatchPreservesDLSSPreferencesAndNativeAlias() throws {
         let (app, kit) = try fixture()
-        try AppSettings.apply([("D3DM_ENABLE_METALFX","0"), ("DXMT_ENABLE_NVEXT","0")], to: app)
+        try AppSettings.apply([("D3DM_ENABLE_METALFX", "0"), ("DXMT_ENABLE_NVEXT", "0")], to: app)
         let before = try Data(contentsOf: app.globalConfig)
         let oldBackup = try Data(contentsOf: app.globalConfig.appendingPathExtension("gptkpatcher.bak"))
         let alias = "wine/x86_64-windows/nvngx.dll"

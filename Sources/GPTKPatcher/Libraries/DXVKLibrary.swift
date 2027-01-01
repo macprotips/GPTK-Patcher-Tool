@@ -1,15 +1,14 @@
 import Foundation
 
-/// A DXVK build stored in the app's library, laid out the way CrossOver keeps `lib/dxvk`.
 struct DXVKBuild: Identifiable, Hashable, Sendable {
-    /// The archive's name, which is what tells forks apart.
+    /// Forks can share a version number, so the archive name identifies the build.
     let name: String
     let version: String?
-    /// DXVK 1.x. Later versions need Vulkan 1.3, which only KosmicKrisp has.
+    /// DXVK 2.x and later require KosmicKrisp.
     let runsOnMoltenVK: Bool
     let path: URL
     let importedAt: Date
-    /// Made for KosmicKrisp, without upstream's need for fillModeNonSolid.
+    /// Sikarugir builds do not require fillModeNonSolid.
     var bySikarugir = false
 
     var id: String { name }
@@ -20,19 +19,24 @@ struct DXVKBuild: Identifiable, Hashable, Sendable {
 
     var displayName: String { DXVKLibrary.displayName(for: name) }
 
+    var menuTitle: String { bySikarugir ? "\(displayName) (Gcenx)" : displayName }
+
+    /// Keep import order within each group. The CLI and saved patch names stay unchanged.
+    static func menuOrder(_ lhs: Self, _ rhs: Self) -> Bool {
+        lhs.bySikarugir && !rhs.bySikarugir
+    }
+
     var detail: String {
         runsOnMoltenVK ? "Runs on MoltenVK" : "Needs KosmicKrisp"
     }
 }
 
-/// Imported DXVK builds, by archive name. Releases call their folders `x64` and `x32`, which are
-/// stored as `x86_64-windows` and `i386-windows`, the names CrossOver uses.
+/// Map release folders x64 and x32 to CrossOver’s Windows library directories.
 enum DXVKLibrary {
     static let directory = BuildLibrary.directory("DXVK")
 
     static let manifestName = "dxvk.json"
 
-    /// The fork and version, read from the archive's name: "dxvk-sarek-1.14.1" is DXVK-Sarek 1.14.1.
     static func displayName(for name: String) -> String {
         let lower = name.lowercased()
         let family = lower.contains("sarek") ? "DXVK-Sarek"
@@ -42,8 +46,7 @@ enum DXVKLibrary {
         return BuildLibrary.version(in: name).map { "\(family) \($0)" } ?? family
     }
 
-    /// The DLLs CrossOver loads from DXVK. Extras a fork ships, such as ddraw.dll, are left out,
-    /// since every game set to DXVK would get them.
+    /// Extra DLLs such as ddraw.dll would affect every DXVK game.
     static let libraries = ["d3d8.dll", "d3d9.dll", "d3d10.dll", "d3d10_1.dll", "d3d10core.dll", "d3d11.dll", "dxgi.dll"]
 
     private struct Manifest: Codable {
@@ -71,7 +74,6 @@ enum DXVKLibrary {
                   bySikarugir: isSikarugir(path.appendingPathComponent("x86_64-windows/d3d11.dll")))
     }
 
-    /// Adds a release archive, ready to be copied into `lib/dxvk`.
     static func importArchive(_ archive: URL, directory: URL = Self.directory, token: CancellationToken? = nil,
                               log: (String) -> Void) throws -> DXVKBuild {
         try BuildLibrary.withImportFolders(in: directory) { unpacked, staging in
@@ -107,8 +109,7 @@ enum DXVKLibrary {
 
     static func remove(_ build: DXVKBuild) throws { try BuildLibrary.remove(build.path, from: directory) }
 
-    /// The folders holding d3d11.dll, by the name CrossOver gives each. With more than one build in
-    /// an archive, takes the shallowest 64-bit one and the 32-bit one beside it.
+    /// Use the shallowest 64-bit build and its 32-bit sibling.
     static func architectureFolders(under root: URL) -> [String: URL] {
         guard let walker = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil,
                                                           options: [.skipsHiddenFiles]) else { return [:] }
@@ -129,11 +130,10 @@ enum DXVKLibrary {
         return found
     }
 
-    // MARK: Telling builds apart, by text in their d3d11.dll
+    // MARK: Build identification
 
     /// DXVK 1.x asks for a Vulkan 1.1 instance and 2.x for 1.3, whatever a fork calls itself.
     static func isVersion1(_ d3d11: URL) -> Bool { contains("Failed to create Vulkan 1.1 instance", d3d11) }
-    /// Gcenx's builds for KosmicKrisp.
     static func isSikarugir(_ d3d11: URL) -> Bool { contains("DXVK-Sikarugir", d3d11) }
     /// CrossOver 26's own DXVK, a 1.x build that still needs fillModeNonSolid.
     static func isCrossOver1103(_ d3d11: URL) -> Bool { contains("cxaddon-1.10.3-", d3d11) }
@@ -149,8 +149,7 @@ enum DXVKLibrary {
 
     static let builtinMark = Data("Wine builtin DLL".utf8)
 
-    /// Adds the mark Wine needs to load a DLL from CrossOver's folders, in the unused DOS stub where
-    /// winebuild puts it. Without it Wine silently uses its own. False when it was already there.
+    /// Wine needs its built-in marker in the DOS stub. Returns false if already marked.
     static func markAsBuiltin(_ dll: URL) throws -> Bool {
         var data = try Data(contentsOf: dll)
         let start = data.startIndex

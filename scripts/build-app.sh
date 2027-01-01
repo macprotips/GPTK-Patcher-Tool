@@ -22,24 +22,7 @@ cp Resources/Info.plist "$APP/Contents/Info.plist"
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 printf 'APPL????' > "$APP/Contents/PkgInfo"
 
-# The included MoltenVK, from scripts/build-moltenvk.sh. MOLTENVK_BUNDLE picks another build.
-BUNDLE_SRC="${MOLTENVK_BUNDLE:-}"
-if [ -z "$BUNDLE_SRC" ]; then
-    BUNDLE_SRC="$(ls -td "$HOME/Library/Application Support/GPTKPatcher/MoltenVK-builds"/MoltenVK-standard-* 2>/dev/null | head -1 || true)"
-fi
-if [ -n "$BUNDLE_SRC" ] && [ -f "$BUNDLE_SRC/libMoltenVK.dylib" ]; then
-    mkdir -p "$APP/Contents/Resources/MoltenVK/standard"
-    cp "$BUNDLE_SRC/libMoltenVK.dylib" "$APP/Contents/Resources/MoltenVK/standard/"
-    for extra in LICENSE NOTICE.txt; do
-        [ -f "$BUNDLE_SRC/$extra" ] && cp "$BUNDLE_SRC/$extra" "$APP/Contents/Resources/MoltenVK/standard/"
-    done
-    echo "Packaged MoltenVK from $BUNDLE_SRC"
-else
-    echo "No MoltenVK build to package. Run scripts/build-moltenvk.sh standard first, or set MOLTENVK_BUNDLE." >&2
-fi
-
-# What KosmicKrisp needs: the switch, and the Vulkan loader from scripts/build-vulkan-loader.sh.
-# VULKAN_LOADER picks another build.
+# VULKAN_LOADER overrides the most recent locally built loader.
 LOADER_SRC="${VULKAN_LOADER:-}"
 if [ -z "$LOADER_SRC" ]; then
     LOADER_SRC="$(ls -td "$HOME/Library/Application Support/GPTKPatcher/VulkanLoader-builds"/* 2>/dev/null | head -1 || true)"

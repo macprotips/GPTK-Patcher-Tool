@@ -2,8 +2,7 @@ import Foundation
 
 /// Carrying a patch into NotProton's copies of the patched CrossOver.
 extension NotProton {
-    /// Whether anything runs from this runner, a plugin copy of it or a game launcher, which is what
-    /// NotProton checks before removing one. True when that can't be told.
+    /// Treat an unreadable process list as a busy runner.
     static func isRunning(from runner: URL) -> Bool {
         guard let result = try? Shell.run("/bin/ps", ["-axww", "-o", "comm="]), result.status == 0 else { return true }
         let build = runner.deletingLastPathComponent()
@@ -16,8 +15,7 @@ extension NotProton {
 
     // MARK: Toolkit checks
 
-    /// The GPTK in each of NotProton's copies. One can be newer than the app's, so a downgrade is
-    /// approved for each separately.
+    /// Each runner can have a different GPTK version and needs its own downgrade approval.
     private static func toolkitTargets(for app: CrossOverBundle, in directory: URL) -> [URL] {
         guard let current = try? app.gptkDirectory() else { return [] }
         let parent = current.deletingLastPathComponent().lastPathComponent
@@ -49,7 +47,6 @@ extension NotProton {
 
     private static let gameRunning = PatchError.io("A game is still running through NotProton. Quit it, then try again.")
 
-    /// Checks before a patch that `update` can follow it, so the app and NotProton's copy stay the same.
     static func requireReady(for app: CrossOverBundle, in directory: URL = runnersDirectory,
                              isRunning: (URL) -> Bool = NotProton.isRunning) throws {
         let runners = runners(for: app.url, in: directory)
@@ -58,8 +55,7 @@ extension NotProton {
         guard !runners.contains(where: isRunning) else { throw gameRunning }
     }
 
-    /// Copies what a patch put in `app` into NotProton's copies of it. Returns false when there are
-    /// none. Everything is copied before anything is swapped, and a failed swap is undone.
+    /// Stage every runner before swapping. Roll back all swaps on failure.
     static func update(from app: URL, in directory: URL = runnersDirectory,
                        approved: [URL: D3DMetalSafety.Downgrade] = [:],
                        isRunning: (URL) -> Bool = NotProton.isRunning) throws -> Bool {
@@ -95,11 +91,13 @@ extension NotProton {
             if lock >= 0 { close(lock) }
             throw PatchError.io("NotProton is changing its files. Wait for it to finish, then try again.")
         }
-        defer { flock(lock, LOCK_UN); close(lock) }
+        defer {
+            flock(lock, LOCK_UN)
+            close(lock)
+        }
         return try body()
     }
 
-    /// Replaces a file or folder in a runner, or removes it when `staged` is nil.
     private struct Swap {
         let staged: URL?
         let target: URL
@@ -116,7 +114,6 @@ extension NotProton {
         var paths = [receipt.gptkDirectory, receipt.stockBackup, receipt.dxmtStock, receipt.dxvkStock].compactMap { $0 }
         if receipt.dxmtStock != nil { paths.append(prefix + "lib/dxmt") }
         if receipt.dxvkStock != nil { paths.append(prefix + "lib/dxvk") }
-        for slot in receipt.moltenVKSlots ?? [] { paths += [slot, slot + ".stock"] }
         return paths.filter { $0.hasPrefix(prefix) }.map { String($0.dropFirst(prefix.count)) }
             + kosmicKrispItems + [PatchedAppRegistry.receiptName]
     }

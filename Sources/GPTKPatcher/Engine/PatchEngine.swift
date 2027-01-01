@@ -2,7 +2,6 @@ import AppKit
 import Foundation
 import Observation
 
-/// What one row of the window shows about its file.
 enum DropStatus: Equatable {
     case empty
     case checking(String)
@@ -18,11 +17,10 @@ enum Phase: Equatable {
     case cancelled
 }
 
-/// The window's state. What it does is split by subject across the PatchEngine+ files.
 @MainActor
 @Observable
 final class PatchEngine {
-    /// One engine for the window and for files opened from the Dock or Finder.
+    /// The window and Finder open events share one engine.
     static let shared = PatchEngine()
 
     // MARK: CrossOver
@@ -31,6 +29,7 @@ final class PatchEngine {
     var crossOver: CrossOverBundle? {
         get { crossOverSelection }
         set {
+            if newValue?.url != crossOverSelection?.url { removingKosmicKrisp = false }
             crossOverSelection = newValue
             refreshInstalledVersions()
             refreshCompatibility()
@@ -41,7 +40,6 @@ final class PatchEngine {
     var crossOverInstructions: String?
     var crossOverStamp: [Date?] = []
 
-    /// What the selected CrossOver has now, for each component's row.
     private(set) var installedD3DMetal: String?
     private(set) var installedDXMT: String?
     private(set) var stockDXMT: String?
@@ -53,12 +51,10 @@ final class PatchEngine {
     private(set) var installedKosmicKrispName: String?
     /// The library builds a patch put in, by name. Nil for what CrossOver came with.
     private(set) var installedDXVKBuild: String?
-    private(set) var installedMoltenVKBuild: String?
     private(set) var installedKosmicKrispRunsDXVK2: Bool?
 
     // MARK: Libraries
 
-    /// Where toolkits are read from. Tests point it at a scratch folder.
     var toolkitDirectory = ToolkitLibrary.directory
     var toolkits: [Toolkit] = []
     private var toolkitSelection: Toolkit?
@@ -85,15 +81,12 @@ final class PatchEngine {
     var importingDXVK: URL?
     var dxvkStatus: DropStatus = .empty
 
-    /// The Vulkan menu picks one driver, so at most one of the two selections is set.
-    var moltenVKBuilds: [MoltenVKBuild] = []
-    var selectedMoltenVK: MoltenVKBuild?
+    var removingKosmicKrisp = false
     var kosmicKrispBuilds: [KosmicKrispBuild] = []
     var selectedKosmicKrisp: KosmicKrispBuild?
     var importingVulkan: URL?
     var vulkanStatus: DropStatus = .empty
 
-    /// The .zip being unpacked, and why the last file could not be used.
     var unpacking: URL?
     var unpackError: String?
 
@@ -117,7 +110,7 @@ final class PatchEngine {
         }
     }
 
-    /// Always in place for NotProton, which never uses a duplicate beside its original.
+    /// NotProton tracks CrossOver by path and requires in-place patching.
     var mode: PatchMode {
         get { forNotProton ? .inPlace : chosenMode }
         set { chosenMode = newValue }
@@ -131,13 +124,11 @@ final class PatchEngine {
         return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications")
     }
 
-    /// Where a duplicate goes, remembered between launches.
     var outputFolder: URL {
         didSet { if persistsOutputFolder { UserDefaults.standard.set(outputFolder.path, forKey: Self.folderKey) } }
     }
     private var persistsOutputFolder = true
 
-    /// macOS won't let this app change the selected CrossOver until App Management is on for it.
     var needsAppManagement = false
     var permissionBlocksForm: Bool {
         destination != nil && needsAppManagement && (phase == .idle || phase == .cancelled)
@@ -145,7 +136,6 @@ final class PatchEngine {
 
     // MARK: Custom D3DMetal paths
 
-    /// Bottles to check, or nil to find them. Tests pass their own.
     let inspectionBottles: [BottleEnv.Bottle]?
     var keptOverrides = Set<D3DMetalOverrides.Entry>()
     var frameworkOverrides: [D3DMetalOverrides.Entry] = []
@@ -155,8 +145,7 @@ final class PatchEngine {
 
     // MARK: NotProton
 
-    /// What is being patched, which decides the screen shown. Nil until the question is
-    /// answered, or when the answer was NotProton and it has since gone.
+    /// Nil shows the destination picker, including when NotProton is no longer available.
     var destination: Destination? = Destination.remembered == .notProton && !NotProton.isInstalled ? nil : Destination.remembered {
         didSet {
             if let destination { Destination.remember(destination) }
@@ -168,12 +157,10 @@ final class PatchEngine {
     }
     var forNotProton: Bool { destination == .notProton }
 
-    /// Read at launch and when the user points at the app, not on every redraw.
     var notProtonInstalled = NotProton.isInstalled
     var notProtonLocateError: String?
     /// The CrossOver apps NotProton was set up with, the only ones patched in NotProton mode.
     var notProtonCrossOvers: [URL] = []
-    /// NotProton's copy of the selected CrossOver lacks the patch the app has.
     var notProtonIsBehind = false
     var notProtonUpdateError: String?
     var notProtonUpdating = false
@@ -184,12 +171,11 @@ final class PatchEngine {
     var steamLaunchOptions: [String: String] = [:]
     var frameCaps: [String: Int] = [:]
     var metal4Modes: [String: Metal4Mode] = [:]
-    /// Whether the D3DMetal NotProton runs now, and the one chosen for the next patch, read each option.
+    /// D3DMetal options supported before and after the proposed patch.
     var frameCapSupported = true
     var frameCapAfterPatch = false
     var metal4Supported = true
     var metal4AfterPatch = false
-    /// The last launch option change, shown beside the control that made it.
     var launchOptionsBusy = false
     var launchOptionsMessage: String?
     var launchOptionsError: String?
@@ -228,12 +214,12 @@ final class PatchEngine {
         crossOverHasKosmicKrisp = crossOver?.hasKosmicKrisp == true
         installedKosmicKrispName = receipt?.kosmicKrispBuild
         installedDXVKBuild = receipt?.dxvkBuild
-        installedMoltenVKBuild = receipt?.moltenVKBuild
+        if !canRemoveKosmicKrisp { removingKosmicKrisp = false }
         installedKosmicKrispRunsDXVK2 = receipt?.kosmicKrispRunsDXVK2
         crossOverHasDXVK2 = crossOver?.hasDXVK2 == true
         crossOverDXVKNeedsFillModeNonSolid = crossOver?.dxvkNeedsFillModeNonSolid == true
         if crossOverHasKosmicKrisp {
-            installedVulkan = "KosmicKrisp"
+            installedVulkan = installedKosmicKrispName.map(KosmicKrispLibrary.displayName(for:)) ?? "KosmicKrisp"
         } else {
             installedVulkan = crossOver?.moltenVKSlots().first.flatMap(MoltenVKLibrary.version(of:))
                 .map { "MoltenVK \($0)" }

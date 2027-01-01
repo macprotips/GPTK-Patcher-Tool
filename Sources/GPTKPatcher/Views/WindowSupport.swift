@@ -1,6 +1,5 @@
 import SwiftUI
 
-/// Sizes the window to its content, up to the height of the screen. The rest scrolls.
 struct WindowConfigurator: NSViewRepresentable {
     let contentHeight: CGFloat
     let width: CGFloat
@@ -61,14 +60,17 @@ struct WindowConfigurator: NSViewRepresentable {
     }
 }
 
-/// Handles Paste (⌘V) when no text field has focus, so files copied in Finder can be pasted in.
+/// Handle Finder paste only when no text field has focus.
 struct PasteCatcher: NSViewRepresentable {
     let onPaste: () -> Void
 
     func makeNSView(context: Context) -> PasteView {
         let view = PasteView()
         view.onPaste = onPaste
-        DispatchQueue.main.async { view.window?.initialFirstResponder = view; view.window?.makeFirstResponder(view) }
+        DispatchQueue.main.async {
+            view.window?.initialFirstResponder = view
+            view.window?.makeFirstResponder(view)
+        }
         return view
     }
     func updateNSView(_ nsView: PasteView, context: Context) { nsView.onPaste = onPaste }

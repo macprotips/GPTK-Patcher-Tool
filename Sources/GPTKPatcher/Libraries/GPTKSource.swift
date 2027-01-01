@@ -75,7 +75,11 @@ enum GPTKSource {
         }
         var enumerationError: Error?
         guard let items = FileManager.default.enumerator(at: lib, includingPropertiesForKeys: [.isSymbolicLinkKey],
-            errorHandler: { _, error in enumerationError = error; return false }) else {
+                errorHandler: { _, error in
+                    enumerationError = error
+                    return false
+                })
+        else {
             throw PatchError.notGPTK("the toolkit folder cannot be read")
         }
         for case let file as URL in items {
@@ -97,7 +101,10 @@ enum GPTKSource {
         guard let enumerator = fm.enumerator(at: root, includingPropertiesForKeys: [.isDirectoryKey],
                                              options: [.skipsHiddenFiles, .skipsPackageDescendants]) else { return nil }
         for case let url as URL in enumerator {
-            if url.pathComponents.count - rootDepth > 6 { enumerator.skipDescendants(); continue }
+            if url.pathComponents.count - rootDepth > 6 {
+                enumerator.skipDescendants()
+                continue
+            }
             if url.lastPathComponent == "D3DMetal.framework" {
                 let lib = url.deletingLastPathComponent().deletingLastPathComponent()
                 if isValidLib(lib) { return lib }
@@ -113,7 +120,10 @@ enum GPTKSource {
                                              options: [.skipsHiddenFiles, .skipsPackageDescendants]) else { return [] }
         var found: [URL] = []
         for case let url as URL in enumerator {
-            if url.pathComponents.count - rootDepth > maxDepth { enumerator.skipDescendants(); continue }
+            if url.pathComponents.count - rootDepth > maxDepth {
+                enumerator.skipDescendants()
+                continue
+            }
             if url.pathExtension.lowercased() == ext { found.append(url) }
         }
         return found.sorted { $0.path < $1.path }

@@ -1,12 +1,10 @@
 import Foundation
 
-/// Why a patch failed, as the failure screen shows it.
 struct Failure: Equatable {
     let title: String
     let message: String
     /// macOS refused the write, which the App Management setting can allow.
     var needsPermission = false
-    /// CrossOver or something it started is running, and can be quit from the screen.
     var canQuit = false
 }
 

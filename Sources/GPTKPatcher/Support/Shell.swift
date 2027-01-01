@@ -7,8 +7,7 @@ struct CommandResult: Sendable {
 }
 
 enum Shell {
-    /// Runs a program and waits for it. Its output goes to files, since a pipe can fill up or be
-    /// held open by a child process.
+    /// Capture output in files to avoid full pipes and inherited write handles.
     @discardableResult
     static func run(_ executable: String, _ arguments: [String], environment: [String: String]? = nil,
                     token: CancellationToken? = nil, timeout: TimeInterval = 900) throws -> CommandResult {
@@ -32,7 +31,10 @@ enum Shell {
         }
         let out = try FileHandle(forWritingTo: stdout)
         let err = try FileHandle(forWritingTo: stderr)
-        defer { try? out.close(); try? err.close() }
+        defer {
+            try? out.close()
+            try? err.close()
+        }
         process.standardOutput = out
         process.standardError = err
         try process.run()
@@ -60,7 +62,6 @@ enum Shell {
         )
     }
 
-    /// Like `run`, but throws when the program fails.
     @discardableResult
     static func check(_ executable: String, _ arguments: [String], token: CancellationToken? = nil,
                       timeout: TimeInterval = 900) throws -> CommandResult {

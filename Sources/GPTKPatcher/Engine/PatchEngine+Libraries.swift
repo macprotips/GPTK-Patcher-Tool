@@ -1,9 +1,7 @@
 import Foundation
 
-/// The builds stored on this Mac: listing, choosing, adding and removing them. Nothing is ever
-/// chosen without the user, so a selection whose build has gone falls back to Unchanged.
+/// Missing builds revert to Unchanged. Never select a replacement automatically.
 extension PatchEngine {
-    /// Adds a file to its library off the main thread, one at a time, and then selects it.
     private func add<Build: Sendable>(_ url: URL,
                                       importing: ReferenceWritableKeyPath<PatchEngine, URL?>,
                                       status: ReferenceWritableKeyPath<PatchEngine, DropStatus>,
@@ -32,7 +30,6 @@ extension PatchEngine {
         }
     }
 
-    /// Removes a stored build, or says on its row why it couldn't.
     private func remove(_ name: String, status: ReferenceWritableKeyPath<PatchEngine, DropStatus>,
                         using remove: () throws -> Void, then update: () -> Void) {
         guard !isBusy else { return }
@@ -126,7 +123,7 @@ extension PatchEngine {
     private var dxvkSelectionStatus: DropStatus { selectedDXVK.map { .ok($0.name) } ?? .empty }
 
     func refreshDXVK() {
-        dxvkBuilds = DXVKLibrary.list()
+        dxvkBuilds = DXVKLibrary.list().sorted(by: DXVKBuild.menuOrder)
         selectedDXVK = dxvkBuilds.first { $0.name == selectedDXVK?.name }
         if dxvkBuilds.isEmpty { dxvkStatus = .empty }
     }
@@ -159,15 +156,10 @@ extension PatchEngine {
 
     func dismissDXVKError() { dxvkStatus = dxvkSelectionStatus }
 
-    // MARK: Vulkan drivers
+    // MARK: KosmicKrisp
 
     private var vulkanSelectionStatus: DropStatus {
-        (selectedMoltenVK?.name ?? selectedKosmicKrisp?.name).map { .ok($0) } ?? .empty
-    }
-
-    func refreshMoltenVK() {
-        moltenVKBuilds = MoltenVKLibrary.all()
-        selectedMoltenVK = moltenVKBuilds.first { $0.name == selectedMoltenVK?.name }
+        selectedKosmicKrisp.map { .ok($0.name) } ?? .empty
     }
 
     func refreshKosmicKrisp() {
@@ -175,31 +167,23 @@ extension PatchEngine {
         selectedKosmicKrisp = kosmicKrispBuilds.first { $0.name == selectedKosmicKrisp?.name }
     }
 
-    func selectMoltenVK(_ build: MoltenVKBuild) {
-        selectedMoltenVK = build
-        selectedKosmicKrisp = nil
-        vulkanStatus = .ok(build.name)
+    func chooseKosmicKrispRemoval() {
+        guard canRemoveKosmicKrisp, importingVulkan == nil else { return }
+        clearVulkan()
+        removingKosmicKrisp = true
     }
 
     func selectKosmicKrisp(_ build: KosmicKrispBuild) {
         selectedKosmicKrisp = build
-        selectedMoltenVK = nil
+        removingKosmicKrisp = false
         vulkanStatus = .ok(build.name)
     }
 
     func clearVulkan() {
         guard importingVulkan == nil else { return }
-        selectedMoltenVK = nil
+        removingKosmicKrisp = false
         selectedKosmicKrisp = nil
         vulkanStatus = .empty
-    }
-
-    func importMoltenVK(from url: URL) {
-        add(url, importing: \.importingVulkan, status: \.vulkanStatus, selected: { self.vulkanSelectionStatus },
-            using: { try MoltenVKLibrary.importBuild($0, token: $1) { _ in } }) { build in
-            self.refreshMoltenVK()
-            self.selectMoltenVK(self.moltenVKBuilds.first { $0.name == build.name } ?? build)
-        }
     }
 
     func importKosmicKrisp(from url: URL) {
@@ -207,13 +191,6 @@ extension PatchEngine {
             using: { try KosmicKrispLibrary.importBuild($0, token: $1) { _ in } }) { build in
             self.refreshKosmicKrisp()
             self.selectKosmicKrisp(self.kosmicKrispBuilds.first { $0.name == build.name } ?? build)
-        }
-    }
-
-    func removeMoltenVK(_ build: MoltenVKBuild) {
-        remove(build.displayName, status: \.vulkanStatus, using: { try MoltenVKLibrary.remove(build) }) {
-            clearVulkan()
-            refreshMoltenVK()
         }
     }
 

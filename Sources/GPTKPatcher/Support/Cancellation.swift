@@ -1,6 +1,5 @@
 import Foundation
 
-/// Cancels a running job, along with the program it is waiting for.
 final class CancellationToken: @unchecked Sendable {
     private let lock = NSLock()
     private var cancelled = false
@@ -44,5 +43,8 @@ final class SignalCancellation {
             sources.append(source)
         }
     }
-    func stop() { for source in sources { source.cancel() }; sources = [] }
+    func stop() {
+        for source in sources { source.cancel() }
+        sources = []
+    }
 }

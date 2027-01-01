@@ -1,6 +1,5 @@
 import SwiftUI
 
-/// Opens the D3DMetal options of NotProton's games.
 struct D3DMetalOptionsButton: View {
     @Bindable var engine: PatchEngine
     @State private var shown = false
@@ -12,7 +11,6 @@ struct D3DMetalOptionsButton: View {
     }
 }
 
-/// One game's D3DMetal frame rate cap and Metal 4 switch, kept in its Steam launch options.
 struct D3DMetalOptionsPopover: View {
     @Bindable var engine: PatchEngine
     @State private var gameID = ""
@@ -128,7 +126,6 @@ private struct OptionsNote: View {
     }
 }
 
-/// Turns KosmicKrisp on for one game. Under NotProton each game has its own Vulkan driver.
 struct KosmicKrispButton: View {
     @Bindable var engine: PatchEngine
     var title = "KosmicKrisp…"
@@ -210,7 +207,6 @@ struct KosmicKrispPopover: View {
     }
 }
 
-/// Shown after KosmicKrisp is added for NotProton, where games use MoltenVK until it is turned on.
 struct KosmicKrispSetupNote: View {
     @Bindable var engine: PatchEngine
     @State private var confirmRestart = false
@@ -248,108 +244,8 @@ struct KosmicKrispSetupNote: View {
     }
 }
 
-/// The step a MoltenVK build leaves for its games: a launch option to copy for CrossOver, or a button
-/// that adds it for NotProton.
-struct SetupNote: View {
-    @Bindable var engine: PatchEngine
-    let build: MoltenVKLibrary.KnownBuild
-    /// The game whose Add for Me is waiting on the user's OK to restart Steam.
-    @State private var restarting: Steam.Game?
-
-    private var games: [Steam.Game] { engine.forNotProton ? engine.steamGames(for: build) : [] }
-
-    var body: some View {
-        if engine.forNotProton {
-            if !games.isEmpty {
-                if engine.moltenVKIsSetUp(for: build) {
-                    let names = games.map(\.name).formatted(.list(type: .and))
-                    card(.success, "\(names) \(games.count == 1 ? "is" : "are") set up in Steam. Added to the launch options:") {
-                        added
-                    }
-                } else {
-                    let waiting = games.filter { !engine.moltenVKIsSetUp(game: $0, for: build) }
-                    let names = waiting.map(\.name).formatted(.list(type: .and))
-                    card(.warning, "\(names) \(waiting.count == 1 ? "needs" : "need") these launch options in Steam. Copy them in yourself, or let the app add them, which restarts Steam if it is open.") {
-                        VStack(alignment: .leading, spacing: 8) {
-                            ForEach(waiting) { game in
-                                needed(for: game)
-                            }
-                            if let error = engine.launchOptionsError {
-                                CaptionWarning(error)
-                            } else if engine.launchOptionsBusy, let progress = engine.launchOptionsMessage {
-                                Text(progress).font(.caption).foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-                    .steamRestartConfirmation(isPresented: Binding(get: { restarting != nil }, set: { if !$0 { restarting = nil } }),
-                                              button: "Restart Steam and Add") {
-                        if let game = restarting { engine.setUpMoltenVK(for: build, only: game) }
-                    }
-                }
-            }
-        } else if let setup = build.setup {
-            card(.warning, setup) {
-                if let option = build.launchOption {
-                    HStack(spacing: 8) {
-                        code(option)
-                        CopyButton(text: option).controlSize(.small)
-                    }
-                }
-            }
-        }
-    }
-
-    /// One game's launch options, with a button to copy them.
-    private func needed(for game: Steam.Game) -> some View {
-        let argument = build.steamApps.first { $0.id == game.id }?.argument
-        let options = LaunchOptions.settingUpMoltenVK(in: "", settings: build.settings, argument: argument)
-        return VStack(alignment: .leading, spacing: 4) {
-            Text(game.name).font(.caption.weight(.semibold))
-            HStack(alignment: .top, spacing: 8) {
-                code(options)
-                CopyButton(text: options).controlSize(.small)
-                Button("Add for Me") {
-                    if Steam.running.isEmpty { engine.setUpMoltenVK(for: build, only: game) } else { restarting = game }
-                }
-                .controlSize(.small)
-                .disabled(engine.launchOptionsBusy)
-            }
-        }
-    }
-
-    /// What the app wrote: the settings every game got, then each game's own argument.
-    private var added: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            code(LaunchOptions.moltenVKVariables(build.settings).map { "\($0.name)=\($0.value)" }.joined(separator: "\n"))
-            ForEach(games) { game in
-                if let argument = build.steamApps.first(where: { $0.id == game.id })?.argument {
-                    HStack(spacing: 8) {
-                        code(argument)
-                        Text("\(game.name) only").font(.caption).foregroundStyle(.secondary)
-                    }
-                }
-            }
-        }
-    }
-
-    private func code(_ text: String) -> some View {
-        Text(text)
-            .font(.system(.caption, design: .monospaced))
-            .textSelection(.enabled)
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(.quaternary, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-    }
-
-    private func card<Controls: View>(_ kind: Notice<EmptyView, Controls>.Kind, _ text: String,
-                                      @ViewBuilder controls: @escaping () -> Controls) -> some View {
-        Notice(kind: kind, text: text, action: { EmptyView() }, extra: controls)
-    }
-}
-
 private extension View {
-    /// Asks before closing Steam, which has to be closed for a change to be kept.
+    /// Steam rewrites launch options on exit.
     func steamRestartConfirmation(isPresented: Binding<Bool>, button: String, action: @escaping () -> Void) -> some View {
         confirmationDialog("Restart Steam to save this?", isPresented: isPresented) {
             Button(button, action: action)

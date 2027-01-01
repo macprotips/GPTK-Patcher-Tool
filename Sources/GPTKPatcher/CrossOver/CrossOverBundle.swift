@@ -64,26 +64,26 @@ struct CrossOverBundle: Sendable {
         return executable
     }
 
-    /// This CrossOver's own app processes.
     func runningInstances() -> [NSRunningApplication] {
         NSRunningApplication.runningApplications(withBundleIdentifier: identifier).filter { app in
             guard !app.isTerminated, let path = app.bundleURL else { return false }
             if path.resolvingSymlinksInPath().standardizedFileURL == url.standardizedFileURL { return true }
-            // macOS runs a never-opened download from a hidden copy at a random path, which is only
-            // this app when its name and build both match.
+            // Match translocated apps by both name and build.
             return path.path.contains("/AppTranslocation/")
                 && path.lastPathComponent == url.lastPathComponent
                 && (Bundle(url: path)?.infoDictionary?["CFBundleVersion"] as? String) == build
         }
     }
 
-    func requireNotRunning() throws {
+    func requireNotRunning(scan: (URL) -> [BottleEnv.AppProcess]? = BottleEnv.processesUsingApp) throws {
         let active = !runningInstances().isEmpty
-        guard let running = BottleEnv.processesUsingApp(url) else {
-            if active { try explainRunning([]) }
+        // Processes can disappear between ps and lsof. Retry only an incomplete snapshot.
+        let first = scan(url)
+        if active { try explainRunning(first ?? []) }
+        guard let running = first ?? scan(url) else {
             throw PatchError.io("Couldn't check whether \(url.lastPathComponent) is running, so nothing was changed. Quit it and any games or bottles it opened, then try again.")
         }
-        if active || !running.isEmpty { try explainRunning(running) }
+        if !running.isEmpty || !runningInstances().isEmpty { try explainRunning(running) }
     }
 
     /// Programs Wine runs for a bottle itself, not for anything the user opened.
@@ -93,19 +93,16 @@ struct CrossOverBundle: Sendable {
         "wine", "wineloader", "wineboot.exe", "winewrapper.exe",
     ]
 
-    /// Throws the reason a patch has to wait, from what is still running from this app.
     func explainRunning(_ running: [BottleEnv.AppProcess]) throws {
         let name = url.deletingPathExtension().lastPathComponent
         let programs = running.filter { !Self.bottleServices.contains($0.name.lowercased()) && !BottleEnv.isServer($0.name) }
         if !running.isEmpty, programs.isEmpty {
-            // Services close a few seconds after the last program. Ones still there minutes later
-            // lost their wineserver and never will.
+            // Allow time for Wine services to exit before treating them as orphaned.
             if running.allSatisfy({ $0.seconds > 120 }) {
                 throw PatchError.leftoverServices(app: name)
             }
             throw PatchError.stillRunning("A \(name) bottle is still closing in the background. Wait a few seconds, then try again.")
         }
-        // Named, since what holds the app is often a program a bottle left behind.
         let names = Array(Set(programs.map(\.name))).sorted()
         let list = names.isEmpty ? "" : " Still running: " + names.prefix(4).joined(separator: ", ")
             + (names.count > 4 ? ", and \(names.count - 4) more." : ".")
@@ -138,7 +135,6 @@ struct CrossOverBundle: Sendable {
         }
     }
 
-    /// Checked when it is chosen and again just before patching.
     func requireFirstLaunchApproval() throws {
         if try Quarantine.hasPendingApproval(at: url) { throw PatchError.firstLaunchRequired }
     }
@@ -151,7 +147,6 @@ struct CrossOverBundle: Sendable {
     var sharedSupport: URL { url.appendingPathComponent("Contents/SharedSupport/CrossOver") }
     var receiptURL: URL { url.appendingPathComponent(PatchedAppRegistry.receiptPath) }
 
-    /// A file's path from the app's folder, as the receipt records it.
     func relativePath(_ file: URL) -> String { String(file.path.dropFirst(url.path.count + 1)) }
 
     /// App-wide config. Its `[EnvironmentVariables]` are applied to every bottle this app launches.
@@ -172,8 +167,7 @@ struct CrossOverBundle: Sendable {
         throw PatchError.unsupportedLayout("neither lib64/apple_gptk nor lib/apple_gptk exists in \(sharedSupport.path). This CrossOver build has no D3DMetal support to replace.")
     }
 
-    /// Every libMoltenVK.dylib in the app. CrossOver 26 has one in `lib64`, and CrossOver Preview
-    /// one per architecture in `lib/x86_64` and `lib/aarch64`.
+    /// CrossOver 26 uses lib64. Preview has a separate driver for each architecture.
     func moltenVKSlots() -> [URL] {
         let fm = FileManager.default
         let candidates = ["lib64", "lib/x86_64", "lib/aarch64", "lib"].map {
@@ -182,8 +176,7 @@ struct CrossOverBundle: Sendable {
         return candidates.filter { fm.fileExists(atPath: $0.path) }
     }
 
-    /// False when macOS refuses changes to this app until App Management is allowed. Opening a file
-    /// for writing is enough to find out, and changes nothing.
+    /// Opening for write without writing checks App Management access.
     var allowsChanges: Bool {
         let descriptor = open(url.appendingPathComponent("Contents/Info.plist").path, O_WRONLY)
         guard descriptor >= 0 else { return errno != EPERM }
@@ -252,10 +245,9 @@ struct CrossOverBundle: Sendable {
         return [slot("x86_64", "x86_64", "lib/x86_64"), slot("arm64", "aarch64", "lib/aarch64")].compactMap { $0 }
     }
 
-    /// Why KosmicKrisp, or this build of it, can't go in.
     func kosmicKrispIssue(_ build: KosmicKrispBuild? = nil) -> String? {
         guard kosmicKrispSlots.contains(where: { $0.arch == "x86_64" }) else {
-            return "KosmicKrisp doesn't work with this CrossOver. Choose MoltenVK or leave Vulkan unchanged."
+            return "KosmicKrisp doesn't work with this CrossOver. Leave KosmicKrisp unchanged."
         }
         if let build, !build.architectures.contains("x86_64") {
             return "This KosmicKrisp build is for ARM64 bottles only. Add its x86_64 build too."

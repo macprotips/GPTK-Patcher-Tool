@@ -1,6 +1,5 @@
 import Foundation
 
-/// Saves settings to a patched CrossOver or one of its bottles, or puts everything back.
 enum AppSettings {
     static let keys = ["D3DM_MAX_FPS", "DXMT_CONFIG", "MTL_HUD_ENABLED", "D3DM_MTL4"]
     /// What 1.4.1 and earlier wrote into every patched CrossOver.conf.
@@ -16,8 +15,7 @@ enum AppSettings {
         }
     }
 
-    /// Edits the app-wide file, which means signing the app again, or a bottle's. Returns the copy
-    /// of the file kept beside it when `keepSnapshot` is on.
+    /// App-wide changes require re-signing CrossOver. Bottle edits only update the config.
     @discardableResult
     static func apply(_ changes: [(String, String?)], to app: CrossOverBundle, bottleConfig: URL? = nil,
                       keepSnapshot: Bool = false, expectedFrameworkPath: String? = nil) throws -> URL? {
