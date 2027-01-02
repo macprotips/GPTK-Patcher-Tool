@@ -214,12 +214,6 @@ struct CrossOverBundle: Sendable {
         return String(text[range])
     }
 
-    private var dxvkDLL: URL { sharedSupport.appendingPathComponent("lib/dxvk/x86_64-windows/d3d11.dll") }
-
-    /// Has DXVK 2.x or later, which only runs on KosmicKrisp.
-    var hasDXVK2: Bool { FileManager.default.fileExists(atPath: dxvkDLL.path) && !DXVKLibrary.isVersion1(dxvkDLL) }
-    var dxvkNeedsFillModeNonSolid: Bool { DXVKLibrary.needsFillModeNonSolid(dxvkDLL) }
-
     // MARK: KosmicKrisp
 
     /// Where KosmicKrisp goes for one kind of bottle.
@@ -245,20 +239,84 @@ struct CrossOverBundle: Sendable {
         return [slot("x86_64", "x86_64", "lib/x86_64"), slot("arm64", "aarch64", "lib/aarch64")].compactMap { $0 }
     }
 
-    func kosmicKrispIssue(_ build: KosmicKrispBuild? = nil) -> String? {
-        guard kosmicKrispSlots.contains(where: { $0.arch == "x86_64" }) else {
-            return "KosmicKrisp doesn't work with this CrossOver. Leave KosmicKrisp unchanged."
-        }
-        if let build, !build.architectures.contains("x86_64") {
-            return "This KosmicKrisp build is for ARM64 bottles only. Add its x86_64 build too."
+    var installedKosmicKrispArchitectures: Set<String> {
+        let fm = FileManager.default
+        return Set(kosmicKrispSlots.filter {
+            fm.fileExists(atPath: $0.switchFile.path)
+                && fm.fileExists(atPath: $0.folder.appendingPathComponent(KosmicKrispLibrary.icdName).path)
+                && MachO.architectures(of: $0.folder.appendingPathComponent(KosmicKrispLibrary.driverName)).contains($0.arch)
+        }.map(\.arch))
+    }
+
+    var hasKosmicKrisp: Bool { !installedKosmicKrispArchitectures.isEmpty }
+
+    func missingLayer(dxmt: Bool, dxvk: Bool) -> String? {
+        for (name, selected) in [("DXMT", dxmt), ("DXVK", dxvk)] where selected {
+            if !FileManager.default.isDirectory(sharedSupport.appendingPathComponent("lib/" + name.lowercased())) {
+                return "This CrossOver has no \(name) folder. Choose Unchanged for \(name)."
+            }
         }
         return nil
     }
 
-    var hasKosmicKrisp: Bool {
-        kosmicKrispSlots.contains {
-            FileManager.default.fileExists(atPath: $0.switchFile.path)
-                && FileManager.default.fileExists(atPath: $0.folder.appendingPathComponent(KosmicKrispLibrary.icdName).path)
+    func kosmicKrispIssue(_ build: KosmicKrispBuild?) -> String? {
+        guard let build else { return nil }
+        let slots = Set(kosmicKrispSlots.map(\.arch))
+        guard !slots.isEmpty else { return "This CrossOver can't use KosmicKrisp." }
+        guard slots.isDisjoint(with: build.architectures) else { return nil }
+        return slots.contains("x86_64") ? "This CrossOver needs the x86_64 KosmicKrisp build."
+            : "This CrossOver needs the ARM64 KosmicKrisp build."
+    }
+
+    // Like installLayer, use the stock folder for architectures missing from a new build.
+    func dxvkRequirements(for build: DXVKBuild?, arch: String) -> DXVKRequirements {
+        let live = sharedSupport.appendingPathComponent("lib/dxvk")
+        let stock = live.appendingPathExtension("stock")
+        var folder = (build?.path ?? live).appendingPathComponent(arch)
+        if build != nil, !FileSafety.exists(folder) {
+            folder = (FileSafety.exists(stock) ? stock : live).appendingPathComponent(arch)
         }
+        return DXVKRequirements(folder.appendingPathComponent("d3d11.dll"))
+    }
+
+    func dxvkWarning(_ dxvk: DXVKBuild?, driver: KosmicKrispBuild?, removing: Bool,
+                     forNotProton: Bool, installedDrivers: Set<String>, installedRunsDXVK2: Bool?) -> String? {
+        guard dxvk != nil || driver != nil || removing else { return nil }
+        let slots = Set(kosmicKrispSlots.map(\.arch))
+        let switchedOff = !forNotProton && driver == nil && !removing && !installedDrivers.isEmpty
+            && CXConfig.value(of: KosmicKrispLibrary.switchVariable, in: globalConfig) != "1"
+        let drivers = removing || switchedOff ? [] : driver.map { slots.intersection($0.architectures) } ?? installedDrivers
+        let supportsFillMode = driver == nil ? installedRunsDXVK2 : driver?.runsDXVK2
+
+        enum Risk { case missingDriver, missingFeature }
+        func risk(_ file: DXVKRequirements, in arch: String) -> Risk? {
+            guard slots.contains(arch) else { return nil }
+            if !drivers.contains(arch) { return file.needsVulkan13 ? .missingDriver : nil }
+            return file.needsFillModeNonSolid && supportsFillMode == false ? .missingFeature : nil
+        }
+
+        // Both bottle types share i386. The x86_64 DLL is only loaded in Intel bottles.
+        let x64 = dxvkRequirements(for: dxvk, arch: "x86_64-windows")
+        let x32 = dxvkRequirements(for: dxvk, arch: "i386-windows")
+        let intel64 = risk(x64, in: "x86_64")
+        let intel32 = risk(x32, in: "x86_64")
+        let arm32 = risk(x32, in: "arm64")
+        let risks = [intel64, intel32, arm32].compactMap { $0 }
+        guard !risks.isEmpty else { return nil }
+
+        let bits = intel64 == nil ? "32-bit " : intel32 == nil && arm32 == nil ? "64-bit " : ""
+        let intelOnly = arm32 == nil && slots.contains("arm64")
+        let armOnly = intel64 == nil && intel32 == nil
+        let bottles = intelOnly ? " in Intel bottles" : armOnly ? " in ARM64 bottles" : ""
+        let games = "\(bits)DXVK games\(bottles)"
+        if risks.allSatisfy({ $0 == .missingDriver }) {
+            if switchedOff { return "KosmicKrisp is off by default. \(games) may not start." }
+            let arch = drivers.isEmpty ? "" : intelOnly ? "x86_64 " : "ARM64 "
+            return "\(games) may not start without \(arch)KosmicKrisp."
+        }
+        if risks.allSatisfy({ $0 == .missingFeature }) {
+            return "\(games) may not start with this KosmicKrisp build."
+        }
+        return "\(games) may not start with this driver combination."
     }
 }

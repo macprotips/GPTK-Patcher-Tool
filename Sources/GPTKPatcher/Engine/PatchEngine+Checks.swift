@@ -17,9 +17,9 @@ extension PatchEngine {
         return false
     }
 
-    /// Keep the button and the explanation below the graphics list in sync.
     var graphicsBlocker: String? {
-        compatibilityIssue ?? vulkanIssue ?? dxvkIssue
+        compatibilityIssue ?? crossOver?.kosmicKrispIssue(selectedKosmicKrisp)
+            ?? crossOver?.missingLayer(dxmt: selectedDXMT != nil, dxvk: selectedDXVK != nil)
     }
 
     /// A toolkit waits until each custom D3DMetal path is removed or kept.
@@ -52,46 +52,8 @@ extension PatchEngine {
     var canRemoveKosmicKrisp: Bool { crossOverHasKosmicKrisp && installedKosmicKrispName != nil }
 
     var vulkanIsInstalled: Bool {
-        return selectedKosmicKrisp.map { crossOverHasKosmicKrisp && $0.name == installedKosmicKrispName } == true
-    }
-
-    var vulkanIssue: String? {
-        if let build = selectedKosmicKrisp, let issue = crossOver?.kosmicKrispIssue(build) { return issue }
-        guard selectedDXVK == nil else { return nil }
-        if removingKosmicKrisp, crossOverHasKosmicKrisp, crossOverHasDXVK2 {
-            return "The installed DXVK needs KosmicKrisp. Keep KosmicKrisp or choose DXVK 1.x."
-        }
-        if let build = selectedKosmicKrisp, build.runsDXVK2 == false, crossOverDXVKNeedsFillModeNonSolid {
-            return "\(build.displayName) can't run the installed DXVK. Try Gcenx's DXVK."
-        }
-        return nil
-    }
-
-    /// Check the selected driver, or the installed driver's probe result saved by PatchJob.
-    var dxvkIssue: String? {
-        guard let build = selectedDXVK else { return nil }
-        if !build.runsOnMoltenVK, crossOver?.kosmicKrispIssue() != nil {
-            return "This CrossOver can't use KosmicKrisp. Choose DXVK 1.x."
-        }
-        let keepingKosmicKrisp = !removingKosmicKrisp && selectedKosmicKrisp == nil && crossOverHasKosmicKrisp
-        if !build.runsOnMoltenVK, selectedKosmicKrisp == nil, !keepingKosmicKrisp {
-            let name = build.displayName
-            if !KosmicKrispLibrary.isSupported {
-                return "\(name) needs KosmicKrisp (macOS 26 or later). Choose DXVK 1.x."
-            }
-            if crossOverHasKosmicKrisp {
-                return "\(name) needs KosmicKrisp. Keep KosmicKrisp or choose DXVK 1.x."
-            }
-            if !kosmicKrispBuilds.contains(where: { $0.architectures.contains("x86_64") }) {
-                return "\(name) needs KosmicKrisp. Add the x86_64 build or choose DXVK 1.x."
-            }
-            return "\(name) needs KosmicKrisp. Select a KosmicKrisp build or choose DXVK 1.x."
-        }
-        let runsDXVK2 = keepingKosmicKrisp ? installedKosmicKrispRunsDXVK2 : selectedKosmicKrisp?.runsDXVK2
-        if runsDXVK2 == false, build.needsFillModeNonSolid {
-            let driver = selectedKosmicKrisp?.displayName ?? "the installed KosmicKrisp"
-            return "\(build.displayName) doesn't work with \(driver). Choose Gcenx's DXVK instead."
-        }
-        return nil
+        guard let build = selectedKosmicKrisp, let crossOver, build.name == installedKosmicKrispName else { return false }
+        let slots = Set(crossOver.kosmicKrispSlots.map(\.arch))
+        return crossOverHasKosmicKrisp && installedDrivers == slots.intersection(build.architectures)
     }
 }

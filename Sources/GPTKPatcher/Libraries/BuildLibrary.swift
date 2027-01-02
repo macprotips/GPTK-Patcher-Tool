@@ -30,18 +30,31 @@ enum BuildLibrary {
     static func unpack(_ archive: URL, into folder: URL, token: CancellationToken?, log: (String) -> Void) throws {
         log("Unpacking \(archive.lastPathComponent)…")
         try Shell.check("/usr/bin/tar", ["-xf", archive.path, "-C", folder.path], token: token)
+        try FileSafety.validateLinks(in: folder)
     }
 
     static func clean(_ folder: URL, token: CancellationToken?) throws {
+        try FileSafety.validateLinks(in: folder)
         try Shell.check("/bin/chmod", ["-R", "u+w", folder.path], token: token)
         try Quarantine.strip(under: folder, token: token)
     }
 
     static func store(_ build: URL, as name: String, in directory: URL) throws -> URL {
-        guard FileSafety.isSafeComponent(name) else { throw unusableName(name) }
+        guard FileSafety.isSafeComponent(name), !name.hasPrefix(".") else { throw unusableName(name) }
         let target = directory.appendingPathComponent(name, isDirectory: true)
-        if FileManager.default.fileExists(atPath: target.path) { try FileManager.default.removeItem(at: target) }
-        try FileManager.default.moveItem(at: build, to: target)
+        let fm = FileManager.default
+        if FileSafety.exists(target) {
+            let previous = directory.appendingPathComponent(".previous-\(UUID().uuidString)")
+            try fm.moveItem(at: target, to: previous)
+            do { try fm.moveItem(at: build, to: target) }
+            catch {
+                try fm.moveItem(at: previous, to: target)
+                throw error
+            }
+            try? fm.removeItem(at: previous)
+        } else {
+            try fm.moveItem(at: build, to: target)
+        }
         return target
     }
 
@@ -50,6 +63,8 @@ enum BuildLibrary {
     }
 
     static func remove(_ build: URL, from directory: URL) throws {
+        let lock = try OperationLock()
+        defer { lock.unlock() }
         guard FileSafety.contains(build, in: directory) else { return }
         try FileManager.default.removeItem(at: build)
     }

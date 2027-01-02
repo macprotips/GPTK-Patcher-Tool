@@ -19,6 +19,23 @@ enum FileSafety {
         }
     }
 
+    /// Imported files move between folders. Only relative links within the payload survive that move.
+    static func validateLinks(in folder: URL) throws {
+        let fm = FileManager.default
+        var failure: Error?
+        guard let files = fm.enumerator(at: folder, includingPropertiesForKeys: [.isSymbolicLinkKey],
+                                       errorHandler: { _, error in failure = error; return false }) else {
+            throw PatchError.io("Couldn’t read \(folder.lastPathComponent).")
+        }
+        for case let file as URL in files where try file.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink == true {
+            let link = try fm.destinationOfSymbolicLink(atPath: file.path)
+            guard !link.hasPrefix("/"), fm.fileExists(atPath: file.path), contains(file, in: folder) else {
+                throw PatchError.io("The download contains a broken or external link. Use a complete release archive.")
+            }
+        }
+        if let failure { throw failure }
+    }
+
     static func isSafeComponent(_ value: String) -> Bool {
         !value.isEmpty && value != "." && value != ".."
             && value.rangeOfCharacter(from: CharacterSet(charactersIn: "/\\:").union(.controlCharacters)) == nil

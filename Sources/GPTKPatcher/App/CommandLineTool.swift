@@ -12,6 +12,7 @@ enum CommandLineTool {
         Pass none as the toolkit to leave it alone and change only DXMT, DXVK or KosmicKrisp.
         --allow-downgrade approves a compatible older GPTK for this command, including linked
         runners when using --notproton. All compatibility and override checks still apply.
+        Import only trusted builds. Importing KosmicKrisp runs the driver to check compatibility.
         --kosmickrisp enables KosmicKrisp for supported bottles. --remove-kosmickrisp switches
         back to the existing MoltenVK driver. --notproton patches the CrossOver NotProton uses in place, as the
         window does: games turn KosmicKrisp on one by one, and NotProton's copy is updated.

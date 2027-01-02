@@ -386,4 +386,72 @@ extension StabilityTests {
         XCTAssertEqual(VDF.launchOptions(for: "10", in: edited), "-y")
         XCTAssertEqual(VDF.values(of: "name", in: edited), ["\u{0301}e\u{200D}"])
     }
+
+    func testIncompleteLayerCannotMarkRunnerUpdated() throws {
+        let (app, _) = try fixture()
+        let copy = try runner(app.build)
+        let runners = root.appendingPathComponent("runners")
+        let job = request(app, nil, mode: .inPlace, dxmt: try dxmtBuild("0.80"))
+        _ = try PatchJob(request: job, log: { _ in }).run()
+        try fm.removeItem(at: dxmtDir(app.url))
+        XCTAssertThrowsError(try NotProton.update(from: app.url, in: runners, isRunning: { _ in false }))
+        XCTAssertFalse(FileSafety.exists(copy.appendingPathComponent(PatchedAppRegistry.receiptName)))
+        XCTAssertFalse(FileSafety.exists(copy.appendingPathComponent("lib/dxmt.stock")))
+    }
+
+    func testNotProtonPatchRequiresAMatchingRunner() throws {
+        let (app, kit) = try fixture()
+        _ = try runner(app.build, original: "another loader")
+        var job = request(app, kit, mode: .inPlace)
+        job.forNotProton = true
+        job.notProtonRunners = root.appendingPathComponent("runners")
+        XCTAssertThrowsError(try PatchJob(request: job, log: { _ in }).run())
+        XCTAssertFalse(FileSafety.exists(app.receiptURL))
+        try assertSigned(app.url)
+    }
+
+    func testSteamRejectsIncompleteOrAmbiguousSettingsBeforeWriting() throws {
+        let file = #""UserLocalConfigStore" { "Software" { "Valve" { "Steam" { "apps" { "20" { "LaunchOptions" "-old" } } } } } }"#
+        let config = try write(file, "steam/localconfig.vdf")
+        let backup = config.appendingPathExtension("gptkpatcher.bak")
+        let edit: [Steam.Edit] = [("20", { _ in "-new" })]
+        for invalid in [String(file.dropLast()), file + file] {
+            try Data(invalid.utf8).write(to: config)
+            XCTAssertThrowsError(try Steam.editLaunchOptions(edit, config: config, steamIsRunning: false))
+            XCTAssertEqual(try Data(contentsOf: config), Data(invalid.utf8))
+            XCTAssertFalse(FileSafety.exists(backup))
+        }
+        let original = "// Steam settings { \"comment\"\n" + file
+        try Data(original.utf8).write(to: config)
+        try Steam.editLaunchOptions(edit, config: config, steamIsRunning: false)
+        XCTAssertEqual(try Data(contentsOf: backup), Data(original.utf8))
+        XCTAssertEqual(try Data(contentsOf: config), Data(original.replacingOccurrences(of: "-old", with: "-new").utf8))
+    }
+
+    func testRunnerKeepsItsOriginalUntilAllCopiesAreReady() throws {
+        let (app, _) = try fixture()
+        let first = try runner("26.2")
+        let second = try runner("26.2-fex")
+        let runners = root.appendingPathComponent("runners")
+        let build = try dxmtBuild("0.80")
+        _ = try PatchJob(request: request(app, nil, mode: .inPlace, dxmt: build), log: { _ in }).run()
+        let file = first.appendingPathComponent("lib/dxmt")
+        try Data("keep".utf8).write(to: file)
+        let old = first.appendingPathComponent("lib/.dxmt.old")
+        try Data("recovery".utf8).write(to: old)
+        var scans = 0
+        XCTAssertThrowsError(try NotProton.update(from: app.url, in: runners) { _ in
+            scans += 1
+            return scans > 2
+        })
+        XCTAssertEqual(try Data(contentsOf: file), Data("keep".utf8))
+        for copy in [first, second] {
+            XCTAssertFalse(FileSafety.exists(copy.appendingPathComponent(PatchedAppRegistry.receiptName)))
+        }
+        XCTAssertTrue(try NotProton.update(from: app.url, in: runners, isRunning: { _ in false }))
+        XCTAssertEqual(try Data(contentsOf: old), Data("recovery".utf8))
+        for copy in [first, second] {
+            XCTAssertTrue(fm.contentsEqual(atPath: dxmtDir(app.url).path, andPath: copy.appendingPathComponent("lib/dxmt").path))
+        }
+    }
 }

@@ -115,7 +115,11 @@ extension PatchEngine {
         refreshPatchedApps()
         phase = .done(url)
         if request.mode == .inPlace { setCrossOver(url) }
-        if notProtonIsBehind { syncNotProton(approved: request.approvedRunners) }
+        if request.forNotProton {
+            // Two patches within the same second can have identical receipts.
+            notProtonIsBehind = true
+            syncNotProton(approved: request.approvedRunners)
+        }
         removingKosmicKrisp = false
     }
 
@@ -167,7 +171,7 @@ extension PatchEngine {
         guard let app = crossOver, let current = try? app.gptkDirectory() else { return nil }
         let lib = syncOnly ? current : selectedToolkit?.lib ?? current
         let change = syncOnly || selectedToolkit == nil ? nil : D3DMetalSafety.Downgrade(lib, replacing: current)
-        let carriesGPTK = syncOnly || selectedToolkit != nil
+        let carriesGPTK = (!syncOnly && selectedToolkit != nil)
             || PatchReceipt.read(app.receiptURL)?.gptkDirectory != nil
         let runners = forNotProton && carriesGPTK ? NotProton.downgrades(lib, for: app) : [:]
         guard change != nil || !runners.isEmpty else { return nil }

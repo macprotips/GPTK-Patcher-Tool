@@ -61,7 +61,10 @@ enum Steam {
 
     /// The settings file with the edits made, without writing it.
     private static func applying(_ edits: [Edit], config: URL?) throws -> (file: URL, before: String, after: String) {
-        guard let config, let text = try? String(contentsOf: config, encoding: .utf8) else {
+        guard let config,
+              let info = try? config.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
+              info.isRegularFile == true, info.isSymbolicLink != true,
+              let text = try? String(contentsOf: config, encoding: .utf8) else {
             throw PatchError.io("Steam's settings could not be read. Open Steam and sign in once, then try again.")
         }
         guard let edited = VDF.editingLaunchOptions(edits, in: text) else {
@@ -78,11 +81,20 @@ enum Steam {
     static func editLaunchOptions(_ edits: [Edit], config: URL? = localConfig(),
                                   steamIsRunning: Bool = !running.isEmpty, backupURL: URL? = nil) throws {
         guard !steamIsRunning else { throw PatchError.io("Quit Steam first. It overwrites launch options changed while it is open.") }
+        let lock = try OperationLock()
+        defer { lock.unlock() }
         let (file, before, after) = try applying(edits, config: config)
         guard after != before else { return }
         let backup = backupURL ?? file.appendingPathExtension("gptkpatcher.bak")
-        if backupURL == nil { try? FileManager.default.removeItem(at: backup) }
-        try FileManager.default.copyItem(at: file, to: backup)
+        let original = Data(before.utf8)
+        guard try Data(contentsOf: file) == original else {
+            throw PatchError.io("Steam’s settings changed. Reopen the game settings and try again.")
+        }
+        if backupURL == nil {
+            try original.write(to: backup, options: .atomic)
+        } else {
+            try original.write(to: backup, options: .withoutOverwriting)
+        }
         try after.write(to: file, atomically: true, encoding: .utf8)
     }
 }

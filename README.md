@@ -17,20 +17,21 @@ Install KosmicKrisp alongside CrossOver’s existing MoltenVK driver.
 3. Drag the files you want to install into the window. Leave other layers set to **Unchanged**.
 4. Save your game progress, then click **Patch CrossOver**.
 
-Download only the layers you want to change. DXMT, DXVK and KosmicKrisp support is in beta.
+DXMT, DXVK and KosmicKrisp support is in beta. Only import files you trust.
+The patcher runs KosmicKrisp during import to check compatibility.
 
 | Layer | Download |
 | --- | --- |
 | GPTK | The Game Porting Toolkit `.dmg` from Apple Developer Downloads. |
 | [DXMT](https://github.com/3Shain/dxmt/releases) | The DXMT release archive. |
-| [DXVK](https://github.com/Sikarugir-App/dxvk/releases) | Gcenx’s DXVK `.tar.gz`. Version 1.10.3 works with MoltenVK. Versions 2.x and later require KosmicKrisp. |
-| [KosmicKrisp](https://github.com/Sikarugir-App/mesa-kosmickrisp/releases) | `kosmickrisp-x86_64.zip`. For ARM64 bottles in Preview, also add `kosmickrisp-arm64.zip` from the same release. Requires macOS 26 or later. |
+| [DXVK](https://github.com/Sikarugir-App/dxvk/releases) | Gcenx’s DXVK `.tar.gz`. Version 1.10.3 works with MoltenVK. For DXVK 2.x or later, use KosmicKrisp for your bottle’s architecture. |
+| [KosmicKrisp](https://github.com/Sikarugir-App/mesa-kosmickrisp/releases) | Use `kosmickrisp-arm64.zip` for ARM64 bottles in Preview or `kosmickrisp-x86_64.zip` for Intel bottles. Import both from the same release to cover both. Requires macOS 26 or later. |
 
 ## After patching
 
 - **Graphics Settings** lets you set a frame rate cap, the Metal Performance HUD and Metal 4. Bottle settings override app defaults. Set DLSS in CrossOver for each bottle.
 - If macOS reports a damaged app, right-click the copy under **Already Patched Versions** and choose **Repair Launch**.
-- To switch back to the existing MoltenVK driver, choose **Remove KosmicKrisp**. If you use DXVK 2.x or later, select a compatible DXVK 1.x build at the same time.
+- To switch back to the existing MoltenVK driver, choose **Remove KosmicKrisp**. DXVK 2.x and later may stop working. Select DXVK 1.x to use MoltenVK.
 
 To undo a patch, delete the duplicate or reinstall CrossOver if you patched in place.
 CrossOver updates can overwrite patches.

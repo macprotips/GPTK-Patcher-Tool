@@ -14,9 +14,10 @@ struct KosmicKrispBuild: Identifiable, Hashable, Sendable {
 
     /// The files for one architecture: the build's own folder, or the matching half added later.
     func folder(for arch: String) -> URL? {
+        guard architectures.contains(arch) else { return nil }
         if MachO.architectures(of: driver).contains(arch) { return path }
         let half = path.appendingPathComponent(arch, isDirectory: true)
-        return KosmicKrispLibrary.isValid(half) ? half : nil
+        return MachO.architectures(of: half.appendingPathComponent(KosmicKrispLibrary.driverName)).contains(arch) ? half : nil
     }
 
     var displayName: String { KosmicKrispLibrary.displayName(for: name) }
@@ -111,7 +112,7 @@ enum KosmicKrispLibrary {
             let stamp = driverStamp(of: driver)
             var name = buildName(from: source, driver: driver)
             if version(in: name) == nil, let found = stamp.flatMap(version(in:)) { name += "-" + found }
-            guard FileSafety.isSafeComponent(name) else { throw BuildLibrary.unusableName(name) }
+            guard FileSafety.isSafeComponent(name), !name.hasPrefix(".") else { throw BuildLibrary.unusableName(name) }
             let runsDXVK2 = try probe(staging, arch: archs.contains("x86_64") ? "x86_64" : "arm64",
                                       support: support, token: token, log: log)
             let manifest = Manifest(name: name, architectures: archs, importedAt: Date(),
@@ -121,10 +122,11 @@ enum KosmicKrispLibrary {
             }
             try JSONFile.write(manifest, to: staging.appendingPathComponent(manifestName))
             // The same driver added again, under any name, replaces the earlier copy.
-            for other in list(directory: directory) where isSameDriver(other.driver, staging) {
-                try FileManager.default.removeItem(at: other.path)
-            }
+            let duplicates = list(directory: directory).filter { isSameDriver($0.driver, staging) }
             let build = build(at: try BuildLibrary.store(staging, as: name, in: directory), manifest)
+            for other in duplicates where other.path.path.caseInsensitiveCompare(build.path.path) != .orderedSame {
+                try? FileManager.default.removeItem(at: other.path)
+            }
             log("Added \(build.displayName) to the library.")
             return build
         }

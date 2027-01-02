@@ -45,9 +45,9 @@ final class PatchEngine {
     private(set) var stockDXMT: String?
     private(set) var installedDXVK: String?
     private(set) var installedVulkan: String?
-    private(set) var crossOverHasKosmicKrisp = false
-    private(set) var crossOverHasDXVK2 = false
-    private(set) var crossOverDXVKNeedsFillModeNonSolid = false
+    private(set) var installedDrivers: Set<String> = []
+    var crossOverHasKosmicKrisp: Bool { !installedDrivers.isEmpty }
+    private(set) var graphicsWarning: String?
     private(set) var installedKosmicKrispName: String?
     /// The library builds a patch put in, by name. Nil for what CrossOver came with.
     private(set) var installedDXVKBuild: String?
@@ -77,13 +77,13 @@ final class PatchEngine {
     var dxmtStatus: DropStatus = .empty
 
     var dxvkBuilds: [DXVKBuild] = []
-    var selectedDXVK: DXVKBuild?
+    var selectedDXVK: DXVKBuild? { didSet { refreshGraphicsWarning() } }
     var importingDXVK: URL?
     var dxvkStatus: DropStatus = .empty
 
-    var removingKosmicKrisp = false
+    var removingKosmicKrisp = false { didSet { refreshGraphicsWarning() } }
     var kosmicKrispBuilds: [KosmicKrispBuild] = []
-    var selectedKosmicKrisp: KosmicKrispBuild?
+    var selectedKosmicKrisp: KosmicKrispBuild? { didSet { refreshGraphicsWarning() } }
     var importingVulkan: URL?
     var vulkanStatus: DropStatus = .empty
 
@@ -151,6 +151,7 @@ final class PatchEngine {
             if let destination { Destination.remember(destination) }
             refreshNotProton()
             selectNotProtonsCrossOver()
+            refreshGraphicsWarning()
             refreshFrameworkOverrides()
             if destination == .notProton, needsAppManagement { Self.openAppManagementSettings() }
         }
@@ -202,6 +203,12 @@ final class PatchEngine {
     var isImporting: Bool { importToken != nil }
     var isBusy: Bool { isRunning || isImporting || notProtonUpdating || resettingFramework }
 
+    private func refreshGraphicsWarning() {
+        graphicsWarning = crossOver?.dxvkWarning(selectedDXVK, driver: selectedKosmicKrisp, removing: removingKosmicKrisp,
+                                                 forNotProton: forNotProton, installedDrivers: installedDrivers,
+                                                 installedRunsDXVK2: installedKosmicKrispRunsDXVK2)
+    }
+
     private func refreshCompatibility() { compatibilityIssue = toolkitIssue() }
 
     /// Read when the selection is set, since an in-place patch changes them without changing it.
@@ -211,13 +218,12 @@ final class PatchEngine {
         installedDXMT = crossOver?.installedDXMTVersion
         stockDXMT = crossOver?.stockDXMTVersion
         installedDXVK = receipt?.dxvkBuild.flatMap(BuildLibrary.version(in:)) ?? crossOver?.installedDXVKVersion
-        crossOverHasKosmicKrisp = crossOver?.hasKosmicKrisp == true
+        installedDrivers = crossOver?.installedKosmicKrispArchitectures ?? []
         installedKosmicKrispName = receipt?.kosmicKrispBuild
         installedDXVKBuild = receipt?.dxvkBuild
         if !canRemoveKosmicKrisp { removingKosmicKrisp = false }
         installedKosmicKrispRunsDXVK2 = receipt?.kosmicKrispRunsDXVK2
-        crossOverHasDXVK2 = crossOver?.hasDXVK2 == true
-        crossOverDXVKNeedsFillModeNonSolid = crossOver?.dxvkNeedsFillModeNonSolid == true
+        refreshGraphicsWarning()
         if crossOverHasKosmicKrisp {
             installedVulkan = installedKosmicKrispName.map(KosmicKrispLibrary.displayName(for:)) ?? "KosmicKrisp"
         } else {

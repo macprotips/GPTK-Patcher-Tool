@@ -87,6 +87,32 @@ extension StabilityTests {
         XCTAssertEqual(try Data(contentsOf: dxmtDir(app.url).appendingPathComponent("x86_64-windows/d3d11.dll")), Data("stock-x86".utf8))
     }
 
+    func testUnreadableReceiptCannotBeOverwritten() throws {
+        let (app, kit) = try fixture()
+        let damaged = Data("{".utf8)
+        try damaged.write(to: app.receiptURL)
+        try Shell.check("/usr/bin/codesign", ["--force", "--sign", "-", app.url.path])
+        XCTAssertThrowsError(try PatchJob(request: request(app, kit, mode: .inPlace), log: { _ in }).run()) {
+            XCTAssertTrue($0.localizedDescription.contains("record is unreadable"))
+        }
+        XCTAssertEqual(try Data(contentsOf: app.receiptURL), damaged)
+        try assertSigned(app.url)
+    }
+
+    func testRepatchRejectsMissingOriginalBackups() throws {
+        let (app, kit) = try fixture()
+        let job = request(app, kit, mode: .inPlace, dxmt: try dxmtBuild("0.80"))
+        _ = try PatchJob(request: job, log: { _ in }).run()
+        let previous = try XCTUnwrap(PatchReceipt.read(app.receiptURL))
+        for layer in [try app.gptkDirectory(), dxmtDir(app.url)] {
+            let stock = layer.appendingPathExtension("stock")
+            let saved = root.appendingPathComponent(stock.lastPathComponent)
+            try fm.moveItem(at: stock, to: saved)
+            XCTAssertThrowsError(try PatchJob(request: job, log: { _ in }).checkComponents(for: app, previous: previous))
+            try fm.moveItem(at: saved, to: stock)
+        }
+    }
+
     func testCancellationAfterDXMTSwapRestoresTheOriginalDXMT() throws {
         let (app, kit) = try fixture()
         let token = CancellationToken()
@@ -135,14 +161,23 @@ extension StabilityTests {
         XCTAssertEqual(PatchReceipt.components(gptk: nil, dxmt: nil), "patched")
     }
 
-    /// A CrossOver without a DXMT folder skips DXMT.
-    func testASkippedDXMTIsNotRecordedAsInstalled() throws {
+    @MainActor
+    func testMissingDXMTStopsAMixedPatchBeforeCopying() throws {
         let (app, kit) = try fixture()
-        try fm.removeItem(at: app.sharedSupport.appendingPathComponent("lib/dxmt"))
+        try fm.removeItem(at: dxmtDir(app.url))
         try Shell.check("/usr/bin/codesign", ["--force", "--sign", "-", app.url.path])
-        let result = try PatchJob(request: request(app, kit, dxmt: dxmtBuild("0.80")), log: { _ in }).run()
-        let receipt = try XCTUnwrap(PatchReceipt.read(result.appendingPathComponent(PatchedAppRegistry.receiptPath)))
-        XCTAssertNil(receipt.dxmtVersion)
+        let job = request(app, kit, dxmt: try dxmtBuild("0.80"))
+        let engine = PatchEngine(bottles: [])
+        engine.crossOver = app
+        engine.selectedToolkit = kit
+        engine.selectedDXMT = job.dxmt
+        XCTAssertFalse(engine.isReady)
+        XCTAssertThrowsError(try PatchJob(request: job, log: { _ in }).run()) {
+            XCTAssertEqual($0.localizedDescription, engine.graphicsBlocker)
+        }
+        XCTAssertFalse(FileSafety.exists(job.destination))
+        engine.clearDXMT()
+        XCTAssertTrue(engine.isReady)
     }
 
     func testAChangedBuildWithTheSameVersionIsInstalledAgain() throws {
@@ -160,5 +195,15 @@ extension StabilityTests {
         let archive = root.appendingPathComponent("dxmt.tar.gz")
         try Shell.check("/usr/bin/tar", ["-czf", archive.path, "-C", root.appendingPathComponent("release").path, "v0.80", "README.md"])
         XCTAssertEqual(try DXMTLibrary.importArchive(archive, directory: root.appendingPathComponent("dxmt-library")) { _ in }.version, "0.80")
+    }
+
+    func testMissingLayerCannotProduceAnEmptyPatch() throws {
+        let (app, _) = try fixture()
+        try fm.removeItem(at: dxmtDir(app.url))
+        try Shell.check("/usr/bin/codesign", ["--force", "--sign", "-", app.url.path])
+        let job = request(app, nil, mode: .inPlace, dxmt: try dxmtBuild("0.80"))
+        XCTAssertThrowsError(try PatchJob(request: job, log: { _ in }).run())
+        XCTAssertFalse(FileSafety.exists(app.receiptURL))
+        try assertSigned(app.url)
     }
 }

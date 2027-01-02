@@ -57,24 +57,26 @@ struct PatchSuccessView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             // CrossOver is patched, but NotProton's games use its own copy.
-            let behind = engine.forNotProton && engine.notProtonIsBehind && !engine.notProtonUpdating
-            ResultHeader(symbol: behind ? "exclamationmark.triangle.fill" : "checkmark.circle.fill", tint: behind ? .orange : .green,
-                         title: behind ? "NotProton isn't updated yet"
+            let behind = engine.forNotProton && engine.notProtonIsBehind
+            let updating = engine.forNotProton && engine.notProtonUpdating
+            ResultHeader(symbol: updating ? "arrow.triangle.2.circlepath" : behind ? "exclamationmark.triangle.fill" : "checkmark.circle.fill",
+                         tint: updating ? .secondary : behind ? .orange : .green,
+                         title: updating ? "Updating NotProton…" : behind ? "NotProton isn't updated yet"
                              : engine.forNotProton ? "NotProton patched successfully" : "CrossOver patched successfully",
                          detail: successDetail)
                 .padding(.bottom, 30)
 
             patchedAppBox
 
-            if engine.forNotProton, engine.selectedKosmicKrisp != nil {
+            if engine.forNotProton, !behind, !updating, engine.selectedKosmicKrisp != nil {
                 KosmicKrispSetupNote(engine: engine).padding(.top, 20)
             }
 
             Footer(margin: margin) {
                 Button("Details…") { showLog = true }
                 Spacer()
-                if engine.offersKosmicKrisp { KosmicKrispButton(engine: engine) }
-                if engine.forNotProton { D3DMetalOptionsButton(engine: engine) }
+                if !behind, !updating, engine.offersKosmicKrisp { KosmicKrispButton(engine: engine) }
+                if engine.forNotProton, !behind, !updating { D3DMetalOptionsButton(engine: engine) }
                 nextButton
                 Button("Done", action: engine.reset)
                     .keyboardShortcut(.cancelAction)
@@ -160,7 +162,7 @@ struct PatchSuccessView: View {
                 ? "Open it like any other app. Your original CrossOver was not changed."
                 : "The original files are kept inside CrossOver."
         }
-        if engine.notProtonUpdating { return "Updating NotProton's copy…" }
+        if engine.notProtonUpdating { return "CrossOver is patched. Copying the changes to NotProton." }
         if engine.notProtonIsBehind {
             return engine.notProtonUpdateError ?? "NotProton's copy has not been updated yet."
         }

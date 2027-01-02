@@ -21,6 +21,7 @@ struct PatchReceipt: Codable {
     var dxvkBuild: String?
     var dxvkStock: String?
     var kosmicKrispBuild: String?
+    var kosmicKrispArchitectures: [String]?
     /// Whether that build runs upstream DXVK 2.x. Nil when unknown.
     var kosmicKrispRunsDXVK2: Bool?
     var environment: [String: String]

@@ -66,7 +66,12 @@ extension PatchEngine {
                     vulkanStatus = .failed("KosmicKrisp needs macOS 26 or later.")
                     return true
                 }
-                importKosmicKrisp(from: url)
+                let alert = NSAlert()
+                alert.messageText = "Check “\(url.lastPathComponent)”?"
+                alert.informativeText = "The compatibility check runs this KosmicKrisp driver. Continue only if you trust its source."
+                alert.addButton(withTitle: "Check and Import")
+                alert.addButton(withTitle: "Cancel").keyEquivalent = "\u{1b}"
+                if alert.runModal() == .alertFirstButtonReturn { importKosmicKrisp(from: url) }
             case nil:
                 if let reason = file.refusal {
                     unpackError = reason
@@ -88,6 +93,7 @@ extension PatchEngine {
                 let folder = FileManager.default.temporaryDirectory.appendingPathComponent("GPTKPatcher-unzip-\(UUID().uuidString)")
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
                 try Shell.check("/usr/bin/ditto", ["-x", "-k", url.path, folder.path])
+                try FileSafety.validateLinks(in: folder)
                 return Self.usableFiles(in: folder)
             }
             await MainActor.run {

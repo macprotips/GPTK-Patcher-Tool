@@ -71,4 +71,25 @@ extension StabilityTests {
         try Data([0xce, 0xfa, 0xed, 0xfe, 7, 0, 0, 1]).write(to: file)
         XCTAssertTrue(MachO.architectures(of: file).isEmpty)
     }
+
+    func testImportLinksMustSurviveRelocationAndStayInTheBuild() throws {
+        let file = try write("valid", "build/driver")
+        let folder = file.deletingLastPathComponent()
+        let link = folder.appendingPathComponent("alias")
+        try fm.createSymbolicLink(atPath: link.path, withDestinationPath: "driver")
+        XCTAssertNoThrow(try FileSafety.validateLinks(in: folder))
+        _ = try write("outside", "outside")
+        for target in ["../outside", "missing", file.path] {
+            try fm.removeItem(at: link)
+            try fm.createSymbolicLink(atPath: link.path, withDestinationPath: target)
+            XCTAssertThrowsError(try FileSafety.validateLinks(in: folder))
+        }
+    }
+
+    func testFailedLibraryReplacementPreservesPreviousBuild() throws {
+        let file = try write("previous", "library/dxvk/d3d11.dll")
+        let library = root.appendingPathComponent("library")
+        XCTAssertThrowsError(try BuildLibrary.store(root.appendingPathComponent("missing"), as: "dxvk", in: library))
+        XCTAssertEqual(try Data(contentsOf: file), Data("previous".utf8))
+    }
 }

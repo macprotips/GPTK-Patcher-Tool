@@ -13,10 +13,6 @@ struct DXVKBuild: Identifiable, Hashable, Sendable {
 
     var id: String { name }
 
-    var needsFillModeNonSolid: Bool {
-        !bySikarugir && (!runsOnMoltenVK || DXVKLibrary.isCrossOver1103(path.appendingPathComponent("x86_64-windows/d3d11.dll")))
-    }
-
     var displayName: String { DXVKLibrary.displayName(for: name) }
 
     var menuTitle: String { bySikarugir ? "\(displayName) (Gcenx)" : displayName }
@@ -25,9 +21,22 @@ struct DXVKBuild: Identifiable, Hashable, Sendable {
     static func menuOrder(_ lhs: Self, _ rhs: Self) -> Bool {
         lhs.bySikarugir && !rhs.bySikarugir
     }
+}
 
-    var detail: String {
-        runsOnMoltenVK ? "Runs on MoltenVK" : "Needs KosmicKrisp"
+/// Inspect each DLL independently. Archive names and the absence of a 1.x marker are inconclusive.
+struct DXVKRequirements {
+    let needsVulkan13: Bool
+    let needsFillModeNonSolid: Bool
+
+    init(_ dll: URL) {
+        let bytes = try? Data(contentsOf: dll, options: .mappedIfSafe)
+        func has(_ marker: String) -> Bool { bytes?.range(of: Data(marker.utf8)) != nil }
+
+        let stock = has("cxaddon-1.10.3-")
+        let modern = has("Failed to create Vulkan 1.3 instance")
+            || (has("Device does not support Vulkan ") && (has("\0v2.") || has("\0v3.")))
+        needsVulkan13 = modern && !stock && !has("Failed to create Vulkan 1.1 instance")
+        needsFillModeNonSolid = (stock || needsVulkan13) && !has("DXVK-Sikarugir")
     }
 }
 
@@ -102,7 +111,7 @@ enum DXVKLibrary {
                                     importedAt: Date(), sourceName: archive.lastPathComponent)
             try JSONFile.write(manifest, to: staging.appendingPathComponent(manifestName))
             let build = build(at: try BuildLibrary.store(staging, as: name, in: directory), manifest)
-            log("Added \(build.displayName) to the library. \(build.detail).")
+            log("Added \(build.displayName) to the library.")
             return build
         }
     }
@@ -135,16 +144,8 @@ enum DXVKLibrary {
     /// DXVK 1.x asks for a Vulkan 1.1 instance and 2.x for 1.3, whatever a fork calls itself.
     static func isVersion1(_ d3d11: URL) -> Bool { contains("Failed to create Vulkan 1.1 instance", d3d11) }
     static func isSikarugir(_ d3d11: URL) -> Bool { contains("DXVK-Sikarugir", d3d11) }
-    /// CrossOver 26's own DXVK, a 1.x build that still needs fillModeNonSolid.
-    static func isCrossOver1103(_ d3d11: URL) -> Bool { contains("cxaddon-1.10.3-", d3d11) }
-
     private static func contains(_ text: String, _ file: URL) -> Bool {
         (try? Data(contentsOf: file, options: .mappedIfSafe))?.range(of: Data(text.utf8)) != nil
-    }
-
-    static func needsFillModeNonSolid(_ d3d11: URL) -> Bool {
-        FileManager.default.fileExists(atPath: d3d11.path) && !isSikarugir(d3d11)
-            && (!isVersion1(d3d11) || isCrossOver1103(d3d11))
     }
 
     static let builtinMark = Data("Wine builtin DLL".utf8)

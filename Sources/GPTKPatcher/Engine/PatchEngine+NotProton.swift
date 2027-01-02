@@ -11,7 +11,7 @@ extension PatchEngine {
             return
         }
         let runners = NotProton.runners(for: app)
-        notProtonIsBehind = NotProton.isBehind(app, runners: runners)
+        notProtonIsBehind = notProtonUpdateError != nil || NotProton.isBehind(app, runners: runners)
         frameCapSupported = NotProton.reads(FrameCap.variable, app: app, runners: runners)
         metal4Supported = NotProton.reads(Metal4Option.variable, app: app, runners: runners)
         refreshSteam()
@@ -58,7 +58,7 @@ extension PatchEngine {
     }
 
     func syncNotProton(approved: [URL: D3DMetalSafety.Downgrade]) {
-        guard let crossOver, !isBusy else { return }
+        guard forNotProton, let crossOver, !isBusy else { return }
         notProtonUpdating = true
         notProtonUpdateError = nil
         let app = crossOver.url, build = crossOver.build
@@ -73,7 +73,8 @@ extension PatchEngine {
                 case .success(let updated):
                     if updated { self.logLines.append("Updated NotProton's copy of build \(build).") }
                 case .failure(let error):
-                    self.notProtonUpdateError = "NotProton's copy was not updated. \(error.localizedDescription)"
+                    self.notProtonUpdateError = error.localizedDescription
+                    self.logLines.append("NotProton update failed: \(error.localizedDescription)")
                 }
                 self.notProtonUpdating = false
                 self.refreshNotProton()

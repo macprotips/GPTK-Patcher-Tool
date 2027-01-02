@@ -35,37 +35,42 @@ extension PatchEngine {
 
     func setKosmicKrisp(_ on: Bool, for game: Steam.Game) {
         editLaunchOptions([(game.id, { LaunchOptions.setting(Self.kosmicKrispOption, to: on ? "1" : nil, in: $0) })],
-                          done: "\(game.name) uses \(on ? "KosmicKrisp" : "MoltenVK").")
+                          done: "Saved the driver setting for \(game.name).")
     }
 
     func turnOnKosmicKrispForAllGames() {
         let games = steamGames.filter { !usesKosmicKrisp($0.id) }
         guard !games.isEmpty else { return }
         editLaunchOptions(games.map { game in (game.id, { LaunchOptions.setting(Self.kosmicKrispOption, to: "1", in: $0) }) },
-                          done: "Every game uses KosmicKrisp.")
+                          done: "Enabled KosmicKrisp for all games in supported bottles.")
     }
 
     /// Steam must be closed while editing launch options.
     private func editLaunchOptions(_ edits: [Steam.Edit], done: String?) {
+        guard !launchOptionsBusy else { return }
         launchOptionsBusy = true
         launchOptionsError = nil
         launchOptionsMessage = nil
+        let config = Steam.localConfig()
+        let wasRunning = !Steam.running.isEmpty
         Task { @MainActor in
             defer {
                 launchOptionsBusy = false
                 refreshSteam()
             }
-            let wasRunning = !Steam.running.isEmpty
             do {
                 // Checked first, so Steam is not closed for an edit that cannot be made.
-                try Steam.validate(edits)
+                try Steam.validate(edits, config: config)
                 if wasRunning {
                     launchOptionsMessage = "Waiting for Steam to quit…"
                     Steam.running.forEach { $0.terminate() }
                     let deadline = Date().addingTimeInterval(30)
                     while !Steam.running.isEmpty, Date() < deadline { try? await Task.sleep(for: .milliseconds(500)) }
                 }
-                try Steam.editLaunchOptions(edits)
+                guard Steam.localConfig() == config else {
+                    throw PatchError.io("The active Steam account changed. Select the game again.")
+                }
+                try Steam.editLaunchOptions(edits, config: config)
                 launchOptionsMessage = done
             } catch {
                 launchOptionsMessage = nil

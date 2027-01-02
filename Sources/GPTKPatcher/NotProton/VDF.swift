@@ -13,6 +13,8 @@ enum VDF {
         var i = text.startIndex
         while i < text.endIndex {
             switch text[i] {
+            case "/" where text.index(after: i) < text.endIndex && text[text.index(after: i)] == "/":
+                i = text[i...].firstIndex { $0 == "\n" || $0 == "\r" } ?? text.endIndex
             case "{":
                 result.append(.open(i))
                 i = text.index(after: i)
@@ -76,6 +78,7 @@ enum VDF {
         var appEnds: [String: String.Index] = [:]
         var appsEnd: String.Index?
         var braces = 0
+        var valid = true
     }
 
     private static func layout(of text: String) -> Layout {
@@ -88,7 +91,9 @@ enum VDF {
             switch token {
             case .string(let value, let range):
                 if let name = pending {
-                    if let app, name.lowercased() == "launchoptions" { layout.values[app] = range }
+                    if let app, name.lowercased() == "launchoptions" {
+                        if layout.values.updateValue(range, forKey: app) != nil { layout.valid = false }
+                    }
                     pending = nil
                 } else { pending = value }
             case .open:
@@ -97,12 +102,14 @@ enum VDF {
                 pending = nil
             case .close(let index):
                 layout.braces += 1
-                if let app { layout.appEnds[app] = index }
+                if path.isEmpty || pending != nil { layout.valid = false }
+                if let app, layout.appEnds.updateValue(index, forKey: app) != nil { layout.valid = false }
                 if path == appsPath { layout.appsEnd = index }
                 _ = path.popLast()
                 pending = nil
             }
         }
+        if !path.isEmpty || pending != nil { layout.valid = false }
         return layout
     }
 
@@ -121,6 +128,7 @@ enum VDF {
     /// Apply all edits in one pass. Reject missing app sections and failed round trips.
     static func editingLaunchOptions(_ edits: [Steam.Edit], in text: String) -> String? {
         let layout = layout(of: text)
+        guard layout.valid else { return nil }
         let scalars = text.unicodeScalars
         let newline = text.contains("\r\n") ? "\r\n" : "\n"
         var wanted: [String: String] = [:]
@@ -159,7 +167,7 @@ enum VDF {
         }
         result += text[position...]
         let after = Self.layout(of: result)
-        guard after.braces - layout.braces == 2 * added,
+        guard after.valid, after.braces - layout.braces == 2 * added,
               wanted.allSatisfy({ app, options in after.values[app].map { unescaped(String(result.unicodeScalars[$0])) } == options })
         else { return nil }
         return result

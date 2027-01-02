@@ -80,7 +80,11 @@ struct PatchJob {
 
         onStep(.checkingToolkit)
         try token.checkpoint()
+        try FileSafety.requireContained(source.receiptURL, in: source.url)
         let previous = PatchReceipt.read(source.receiptURL)
+        if previous == nil, FileSafety.exists(source.receiptURL) {
+            throw PatchError.io("The previous patch record is unreadable. Use a fresh CrossOver download.")
+        }
         try checkComponents(for: source, previous: previous)
         let toolkitVersion = try checkToolkit(for: source)
 
@@ -89,6 +93,7 @@ struct PatchJob {
 
         onStep(.copying)
         try token.checkpoint()
+        if request.mode == .inPlace { try source.requireNotRunning() }
         let app = try prepareApp(from: source, changes: changes)
 
         onStep(.installing)
@@ -127,10 +132,8 @@ struct PatchJob {
         if cleared > 0 { log("Cleared \(cleared) stale Wine loader folder(s) left from an earlier location.") }
         if !installed.names.isEmpty {
             log("Done. \(final.lastPathComponent) now carries \(installed.names.joined(separator: " and ")).")
-        } else if installed.kosmicKrispRemoved {
-            log("Done. \(final.lastPathComponent) now uses its existing MoltenVK driver.")
         } else {
-            log("Done. No graphics layers were installed.")
+            log("Done. \(final.lastPathComponent) now uses its existing MoltenVK driver.")
         }
         return final
     }
@@ -161,25 +164,29 @@ struct PatchJob {
             receipt.dlssAliases = result.aliases
             if let toolkitVersion { installed.names.append("D3DMetal \(toolkitVersion)") }
         }
-        if let build = request.dxmt,
-           let stock = try installLayer("DXMT", name: build.displayName, from: build.path, alreadyIn: receipt.dxmtVersion == build.version,
-                                        in: app, backup: changes.backup) {
+        if let build = request.dxmt {
+            let stock = try installLayer("DXMT", name: build.displayName, from: build.path, alreadyIn: receipt.dxmtVersion == build.version,
+                                        in: app, backup: changes.backup)
             receipt.dxmtVersion = build.version
             receipt.dxmtStock = app.relativePath(stock)
             installed.names.append(build.displayName)
         }
         // CrossOver's d3d10.dll belongs to DXVK 1.x, so it only fills in for builds of that.
-        if let build = request.dxvk,
-           let stock = try installLayer("DXVK", name: build.displayName, from: build.path, alreadyIn: receipt.dxvkBuild == build.name,
-                                        fillingFrom1x: build.runsOnMoltenVK, in: app, backup: changes.backup) {
+        if let build = request.dxvk {
+            let stock = try installLayer("DXVK", name: build.displayName, from: build.path, alreadyIn: receipt.dxvkBuild == build.name,
+                                        fillingFrom1x: build.runsOnMoltenVK, in: app, backup: changes.backup)
             receipt.dxvkBuild = build.name
             receipt.dxvkStock = app.relativePath(stock)
             installed.names.append(build.displayName)
         }
-        if !app.hasKosmicKrisp { (receipt.kosmicKrispBuild, receipt.kosmicKrispRunsDXVK2) = (nil, nil) }
+        if !app.hasKosmicKrisp {
+            receipt.kosmicKrispBuild = nil
+            receipt.kosmicKrispRunsDXVK2 = nil
+        }
         if let build = request.kosmicKrisp {
             try installKosmicKrisp(build, in: app, backup: changes.backup)
             receipt.kosmicKrispBuild = build.name
+            receipt.kosmicKrispArchitectures = app.installedKosmicKrispArchitectures.sorted()
             receipt.kosmicKrispRunsDXVK2 = build.runsDXVK2
             installed.names.append(build.displayName)
         } else if request.removeKosmicKrisp {
@@ -188,6 +195,7 @@ struct PatchJob {
             receipt.kosmicKrispRunsDXVK2 = nil
             installed.kosmicKrispRemoved = true
         }
+        if receipt.kosmicKrispBuild == nil { receipt.kosmicKrispArchitectures = nil }
         return installed
     }
 
@@ -211,8 +219,8 @@ struct PatchJob {
             log("App-wide settings: \(settings.describe(try settings.apply(to: conf))) in etc/CrossOver.conf")
         }
         // Read by the switch. NotProton's games turn it on themselves.
-        let everyGame: Bool? = kosmicKrispRemoved ? false : request.kosmicKrispEverywhere && app.hasKosmicKrisp ? true : nil
-        if let everyGame {
+        if kosmicKrispRemoved || (request.kosmicKrispEverywhere && request.kosmicKrisp != nil) {
+            let everyGame = !kosmicKrispRemoved
             try FileSafety.requireContained(conf, in: app.url)
             try capture(conf)
             if try CXConfig.set(KosmicKrispLibrary.switchVariable, to: everyGame ? "1" : nil, in: conf) {

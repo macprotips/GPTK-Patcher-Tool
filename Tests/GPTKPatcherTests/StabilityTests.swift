@@ -69,6 +69,7 @@ final class StabilityTests: XCTestCase {
         // NotProton tells builds apart by this file.
         _ = try write("loader", "CrossOver.app/Contents/SharedSupport/CrossOver/lib/wine/x86_64-unix/wine")
         _ = try write("[EnvironmentVariables]\n\"UNRELATED\" = \"keep\"\n", "CrossOver.app/Contents/SharedSupport/CrossOver/etc/CrossOver.conf")
+        try fm.createDirectory(at: app.appendingPathComponent("Contents/SharedSupport/CrossOver/lib/dxvk"), withIntermediateDirectories: true)
         // CrossOver Preview ships aarch64 DXMT that upstream releases leave out.
         _ = try write("stock-x86", "CrossOver.app/Contents/SharedSupport/CrossOver/lib/dxmt/x86_64-windows/d3d11.dll")
         _ = try write("stock-arm", "CrossOver.app/Contents/SharedSupport/CrossOver/lib/dxmt/aarch64-windows/d3d11.dll")

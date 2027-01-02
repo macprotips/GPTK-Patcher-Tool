@@ -20,6 +20,8 @@ struct ComponentList: View {
 
             if let issue = engine.graphicsBlocker {
                 CaptionWarning("Can’t patch. \(issue)", tint: .red).textSelection(.enabled)
+            } else if let warning = engine.graphicsWarning {
+                CaptionWarning(warning).textSelection(.enabled)
             }
             fileError("Game Porting Toolkit", engine.toolkitStatus, dismiss: engine.dismissToolkitError)
             fileError("DXMT", engine.dxmtStatus, dismiss: engine.dismissDXMTError)
@@ -223,7 +225,8 @@ private struct DXVKRow: View {
             // CrossOver runs 64-bit games on Wine's own graphics there.
             if engine.crossOver?.hasARM64Wine == true,
                !FileManager.default.isDirectory(build.path.appendingPathComponent("aarch64-windows")) {
-                notes.append("In ARM64 bottles, for 32-bit games only")
+                let has32 = FileManager.default.isDirectory(build.path.appendingPathComponent("i386-windows"))
+                notes.append(has32 ? "ARM64 bottles use this build for 32-bit games only" : "Intel bottles only")
             }
         }
         // Forks are shown by name, upstream builds by version alone.
@@ -273,15 +276,16 @@ private struct KosmicKrispRow: View {
     private var detail: String {
         if engine.removingKosmicKrisp { return "Switch back to the existing MoltenVK driver" }
         if !KosmicKrispLibrary.isSupported { return "Requires macOS 26 or later" }
-        var note: String?
-        if let build = engine.selectedKosmicKrisp {
-            if engine.forNotProton { note = "Turned on per game" }
-            else if engine.crossOver?.hasARM64Wine == true && !build.architectures.contains("arm64") {
-                note = "Intel bottles only"
-            }
+        let drivers = engine.selectedKosmicKrisp.map { Set($0.architectures) } ?? engine.installedDrivers
+        var notes: [String] = []
+        if engine.crossOver?.hasARM64Wine == true {
+            if drivers == ["arm64"] { notes.append("ARM64 bottles only") }
+            if drivers == ["x86_64"] { notes.append("Intel bottles only") }
         }
+        if engine.forNotProton && !drivers.isEmpty { notes.append("Enable per game") }
         return detailLine(now: engine.installedVulkan, next: engine.selectedKosmicKrisp?.displayName,
-                          installed: engine.vulkanIsInstalled, note: note, purpose: "Optional driver for Vulkan and DXVK")
+                          installed: engine.vulkanIsInstalled, note: notes.isEmpty ? nil : notes.joined(separator: " · "),
+                          purpose: "Optional driver for Vulkan and DXVK")
     }
 
     private var selection: Binding<Choice> {

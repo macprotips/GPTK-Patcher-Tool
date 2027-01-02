@@ -90,6 +90,7 @@ extension StabilityTests {
         engine.setCrossOver(app.url)
         engine.toolkits = [kit]
         engine.dxmtBuilds = [try dxmtBuild("0.80")]
+        _ = try write("Failed to create Vulkan 1.3 instance", "x86_64-windows/d3d11.dll")
         let dxvk = DXVKBuild(name: "dxvk-gplasync-2.6.1", version: "2.6.1", runsOnMoltenVK: false,
                              path: root, importedAt: Date())
         engine.dxvkBuilds = [dxvk]
@@ -99,7 +100,7 @@ extension StabilityTests {
         let idle = size()
         XCTAssertEqual(idle.height, 4 * 52 + 3, accuracy: 1, "Four rows with three dividers")
         engine.selectedDXVK = dxvk
-        XCTAssertNotNil(engine.dxvkIssue)
+        XCTAssertNotNil(engine.graphicsWarning)
         let warning = size()
         XCTAssertGreaterThan(warning.height, idle.height)
         XCTAssertLessThan(warning.height, 310)
@@ -135,11 +136,12 @@ extension StabilityTests {
     }
 
     @MainActor
-    func testOnlyBlockingGraphicsConflictsAppearUnderTheList() throws {
+    func testGraphicsWarningsLeavePatchEnabled() throws {
         let (app, _) = try fixture()
         let engine = PatchEngine(bottles: [])
         engine.crossOver = app
         let driver = KosmicKrispBuild(name: "KosmicKrisp", path: root, architectures: ["x86_64"], importedAt: Date(), runsDXVK2: false)
+        _ = try write("Failed to create Vulkan 1.3 instance", "x86_64-windows/d3d11.dll")
         let dxvk = DXVKBuild(name: "dxvk-v3.2", version: "3.2", runsOnMoltenVK: false, path: root, importedAt: Date())
         engine.selectDXMT(try dxmtBuild("0.80"))
         engine.dxvkBuilds = [dxvk]
@@ -149,34 +151,35 @@ extension StabilityTests {
         }
         let compatible = height()
         XCTAssertTrue(engine.isReady)
-        XCTAssertNil(engine.graphicsBlocker)
+        XCTAssertNil(engine.graphicsWarning)
         engine.selectDXVK(dxvk)
-        XCTAssertFalse(engine.isReady)
-        let conflict = try XCTUnwrap(engine.graphicsBlocker)
-        XCTAssertTrue(conflict.contains("DXVK 3.2 needs KosmicKrisp"))
+        XCTAssertTrue(engine.isReady)
+        let conflict = try XCTUnwrap(engine.graphicsWarning)
+        XCTAssertTrue(conflict.contains("may not start without KosmicKrisp"))
         XCTAssertFalse(conflict.contains("DXMT"))
-        let blocked = height()
-        XCTAssertGreaterThan(blocked, compatible)
+        let warned = height()
+        XCTAssertGreaterThan(warned, compatible)
         engine.dxvkStatus = .failed("Couldn't read the archive.")
-        XCTAssertGreaterThan(height(), blocked, "An import error must not hide the patch blocker")
+        XCTAssertGreaterThan(height(), warned, "An import error must not hide the compatibility warning")
         engine.dismissDXVKError()
-        XCTAssertEqual(height(), blocked)
+        XCTAssertEqual(height(), warned)
         engine.clearDXVK()
         XCTAssertTrue(engine.isReady)
         XCTAssertEqual(height(), compatible)
 
         engine.selectDXVK(dxvk)
         engine.kosmicKrispBuilds = []
-        if KosmicKrispLibrary.isSupported {
-            XCTAssertTrue(try XCTUnwrap(engine.graphicsBlocker).contains("Add"))
-        }
+        XCTAssertTrue(engine.isReady)
+        XCTAssertEqual(engine.graphicsWarning, conflict)
         engine.selectKosmicKrisp(driver)
-        XCTAssertTrue(try XCTUnwrap(engine.graphicsBlocker).contains("Gcenx"))
+        XCTAssertTrue(engine.isReady)
+        XCTAssertTrue(try XCTUnwrap(engine.graphicsWarning).contains("may not start with this KosmicKrisp build"))
+        _ = try write("DXVK-Sikarugir Failed to create Vulkan 1.3 instance", "x86_64-windows/d3d11.dll")
         var supported = dxvk
         supported.bySikarugir = true
         engine.selectDXVK(supported)
         XCTAssertTrue(engine.isReady)
-        XCTAssertNil(engine.graphicsBlocker)
+        XCTAssertNil(engine.graphicsWarning)
     }
 
     @MainActor

@@ -11,10 +11,35 @@ extension PatchJob {
                 throw PatchError.io("Choose a CrossOver with KosmicKrisp installed by this app to remove it.")
             }
         }
-        if let build = request.kosmicKrisp, let issue = source.kosmicKrispIssue(build) { throw PatchError.io(issue) }
-        if let build = request.dxvk, !build.runsOnMoltenVK, request.kosmicKrisp == nil,
-           request.removeKosmicKrisp || !source.hasKosmicKrisp {
-            throw PatchError.io("\(build.displayName) needs KosmicKrisp. Keep or add KosmicKrisp, or choose DXVK 1.x.")
+        if let issue = source.kosmicKrispIssue(request.kosmicKrisp)
+            ?? source.missingLayer(dxmt: request.dxmt != nil, dxvk: request.dxvk != nil) {
+            throw PatchError.io(issue)
+        }
+        if let previous {
+            func requireBackup(for folder: URL, recorded: String?) throws {
+                let backup = folder.appendingPathExtension("stock")
+                try FileSafety.requireContained(backup, in: source.url)
+                guard recorded == source.relativePath(backup), fm.isDirectory(backup) else {
+                    throw PatchError.io("The original \(folder.lastPathComponent) backup is missing or doesn’t match this copy. Use a fresh CrossOver download.")
+                }
+            }
+            if request.toolkit != nil, previous.gptkDirectory != nil || previous.stockBackup != nil || previous.gptkD3DMetalVersion != nil {
+                try requireBackup(for: source.gptkDirectory(), recorded: previous.stockBackup)
+            }
+            if request.dxmt != nil, previous.dxmtStock != nil || previous.dxmtVersion != nil {
+                try requireBackup(for: source.sharedSupport.appendingPathComponent("lib/dxmt"), recorded: previous.dxmtStock)
+            }
+            if request.dxvk != nil, previous.dxvkStock != nil || previous.dxvkBuild != nil {
+                try requireBackup(for: source.sharedSupport.appendingPathComponent("lib/dxvk"), recorded: previous.dxvkStock)
+            }
+        }
+        if request.kosmicKrisp != nil || request.removeKosmicKrisp {
+            for slot in source.kosmicKrispSlots where FileSafety.exists(slot.folder) || FileSafety.exists(slot.switchFile) {
+                guard previous?.kosmicKrispBuild != nil,
+                      previous?.kosmicKrispArchitectures?.contains(slot.arch) ?? source.installedKosmicKrispArchitectures.contains(slot.arch) else {
+                    throw PatchError.io("This CrossOver has driver files GPTK Patcher Tool doesn’t manage. Use a clean copy.")
+                }
+            }
         }
         if request.forNotProton {
             try NotProton.requireReady(for: source, in: request.notProtonRunners)
@@ -23,16 +48,11 @@ extension PatchJob {
                 try NotProton.checkToolkit(try source.gptkDirectory(), for: source, in: request.notProtonRunners, approved: request.approvedRunners)
             }
         }
-        if request.dxvk != nil || request.kosmicKrisp != nil,
-           request.dxvk?.needsFillModeNonSolid ?? source.dxvkNeedsFillModeNonSolid {
-            let hasFillMode = request.kosmicKrisp.map(\.runsDXVK2)
-                ?? (request.removeKosmicKrisp ? nil : previous?.kosmicKrispRunsDXVK2)
-            if hasFillMode == false {
-                throw PatchError.io("\(request.dxvk?.displayName ?? "This CrossOver's DXVK") doesn't work with \(request.kosmicKrisp?.displayName ?? "the KosmicKrisp in it"). Use Gcenx's DXVK instead.")
-            }
-        }
-        if request.removeKosmicKrisp, request.dxvk == nil, source.hasDXVK2 {
-            throw PatchError.io("This CrossOver has DXVK 2.x or later, which needs KosmicKrisp. Choose a DXVK 1.x build too, or keep KosmicKrisp.")
+        if request.dxvk != nil || request.kosmicKrisp != nil || request.removeKosmicKrisp,
+           let warning = source.dxvkWarning(request.dxvk, driver: request.kosmicKrisp, removing: request.removeKosmicKrisp,
+                                            forNotProton: request.forNotProton, installedDrivers: source.installedKosmicKrispArchitectures,
+                                            installedRunsDXVK2: previous?.kosmicKrispRunsDXVK2) {
+            log("Warning: \(warning)")
         }
     }
 

@@ -186,7 +186,7 @@ struct KosmicKrispPopover: View {
 
             OptionsNote(text: engine.launchOptionsError ?? engine.launchOptionsMessage
                             ?? (engine.steamGames.isEmpty ? OptionsNote.noGames
-                                : "Goes in the game's Steam launch options. Its Vulkan and DXVK rendering then runs on KosmicKrisp."),
+                                : "Saved in Steam’s launch options. Bottles without a matching driver keep using MoltenVK."),
                         isWarning: engine.launchOptionsError != nil)
         }
         .padding(20)
@@ -218,7 +218,7 @@ struct KosmicKrispSetupNote: View {
             if engine.steamGames.isEmpty {
                 EmptyView()
             } else if waiting == 0 {
-                Notice(.success, "Every game uses KosmicKrisp. The KosmicKrisp button switches one back to MoltenVK.")
+                Notice(.success, "KosmicKrisp is enabled for all games in supported bottles.")
             } else {
                 Notice(kind: .info, text: "KosmicKrisp is installed. Games keep using MoltenVK until you turn it on for them.",
                        symbol: "cpu", action: { EmptyView() }) {

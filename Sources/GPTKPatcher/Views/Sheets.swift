@@ -110,7 +110,7 @@ struct SupportNoticeSheet: View {
                     .font(.title3.weight(.semibold))
                 Text("CodeWeavers does not support a patched CrossOver.")
                 Text("Patching can break games. Don't report those problems to CodeWeavers or the NotProton developers.")
-                Text("To reset NotProton, use Remove Everything in the NotProton app, then set it up again.")
+                Text("Save your progress before patching. Only use downloads you trust.")
                 HStack {
                     Spacer()
                     Button("Quit") { NSApp.terminate(nil) }
