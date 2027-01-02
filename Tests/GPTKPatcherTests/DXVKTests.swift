@@ -55,6 +55,135 @@ extension StabilityTests {
                                                            directory: dxvkLibrary()) { _ in })
     }
 
+    private func arm64xFiles() -> [String: Data] {
+        let modern = "DXVK-Sikarugir Failed to create Vulkan 1.3 instance"
+        var files = ["x64/d3d11.dll": dll(modern), "x32/d3d11.dll": dll(modern)]
+        for name in ["d3d9.dll", "d3d11.dll", "dxgi.dll", "ddraw.dll"] {
+            var file = dll(modern)
+            file.replaceSubrange(0x80..<0x86, with: [0x50, 0x45, 0, 0, 0x64, 0xaa])
+            files["arm64x/" + name] = file
+        }
+        return files
+    }
+
+    @MainActor
+    func testARM64XUpgradeReplacesSameVersionAndSyncsNotProton() throws {
+        let app = try previewFixture()
+        try addStockDXVK(to: app)
+        let archive = "dxvk-v3.2.1-gplasync"
+        var job = request(app, nil, mode: .inPlace)
+        let legacy = arm64xFiles().filter { !$0.key.hasPrefix("arm64x/") }
+        job.dxvk = try DXVKLibrary.importArchive(try release(archive, legacy), directory: dxvkLibrary()) { _ in }
+        _ = try PatchJob(request: job, log: { _ in }).run()
+        let build = try DXVKLibrary.importArchive(try release(archive, arm64xFiles()), directory: dxvkLibrary()) { _ in }
+        let engine = PatchEngine(bottles: [])
+        engine.crossOver = app
+        engine.selectDXVK(build)
+        XCTAssertFalse(engine.dxvkIsInstalled)
+        let folder = "aarch64-windows"
+        let imported = build.path.appendingPathComponent(folder)
+        XCTAssertEqual(try fm.contentsOfDirectory(atPath: imported.path).sorted(), ["d3d11.dll", "d3d9.dll", "dxgi.dll"])
+        let d3d9 = try Data(contentsOf: imported.appendingPathComponent("d3d9.dll"))
+        XCTAssertEqual(d3d9[0x40..<0x50], DXVKLibrary.builtinMark)
+        job.dxvk = build
+        _ = try PatchJob(request: job, log: { _ in }).run()
+        try assertSigned(app.url)
+        engine.crossOver = app
+        XCTAssertTrue(engine.dxvkIsInstalled)
+        let live = dxvkDir(app.url)
+        XCTAssertFalse(FileSafety.exists(live.appendingPathExtension("stock").appendingPathComponent(folder)))
+        let copy = try runner(app.build)
+        let runners = root.appendingPathComponent("runners")
+        XCTAssertTrue(try NotProton.update(from: app.url, in: runners))
+        let synced = copy.appendingPathComponent("lib/dxvk/aarch64-windows/d3d9.dll")
+        XCTAssertEqual(try Data(contentsOf: synced), d3d9)
+        try fm.removeItem(at: live.appendingPathComponent("aarch64-windows/d3d9.dll"))
+        XCTAssertThrowsError(try NotProton.update(from: app.url, in: runners))
+        XCTAssertEqual(try Data(contentsOf: synced), d3d9)
+    }
+
+    func testARM64XOnlyOnSupportedWineAndOnlyFromMatchingFolder() throws {
+        let (app, _) = try fixture()
+        try addStockDXVK(to: app)
+        var files = arm64xFiles()
+        files["other/arm64x/d3d11.dll"] = dll("invalid")
+        let build = try DXVKLibrary.importArchive(try release("dxvk-3", files), directory: dxvkLibrary()) { _ in }
+        var job = request(app, nil)
+        job.dxvk = build
+        let copy = try PatchJob(request: job, log: { _ in }).run()
+        XCTAssertFalse(FileSafety.exists(dxvkDir(copy).appendingPathComponent("aarch64-windows")))
+        XCTAssertTrue(FileSafety.exists(build.path.appendingPathComponent("aarch64-windows/d3d9.dll")))
+        let unrelated = files.filter { !$0.key.hasPrefix("arm64x/") }
+        let other = try DXVKLibrary.importArchive(try release("dxvk-2", unrelated), directory: dxvkLibrary()) { _ in }
+        XCTAssertFalse(FileSafety.exists(other.path.appendingPathComponent("aarch64-windows")))
+    }
+
+    func testARM64XRejectsDamagedFilesBeforeReplacingLibrary() throws {
+        let good = try DXVKLibrary.importArchive(try release("dxvk-3", arm64xFiles()), directory: dxvkLibrary()) { _ in }
+        var bad = arm64xFiles()
+        bad["arm64x/d3d9.dll"] = dll("wrong architecture")
+        let archive = try release("dxvk-3", bad)
+        XCTAssertThrowsError(try DXVKLibrary.importArchive(archive, directory: dxvkLibrary()) { _ in })
+        XCTAssertTrue(FileSafety.exists(good.path.appendingPathComponent("aarch64-windows/d3d9.dll")))
+    }
+
+    @MainActor
+    func testARM64XWarningIncludes64BitARMGames() throws {
+        let app = try previewFixture()
+        var files = arm64xFiles()
+        files["x64/d3d11.dll"] = dll(version1)
+        files["x32/d3d11.dll"] = dll(version1)
+        let build = try DXVKLibrary.importArchive(try release("dxvk-3", files), directory: dxvkLibrary()) { _ in }
+        let engine = PatchEngine(bottles: [])
+        engine.crossOver = app
+        engine.selectDXVK(build)
+        XCTAssertEqual(engine.graphicsWarning, "64-bit DXVK games in ARM64 bottles may not start without KosmicKrisp.")
+        XCTAssertTrue(engine.isReady)
+    }
+
+    func testARM64XRollbackAndSwitchBackToIntelBuild() throws {
+        let app = try previewFixture()
+        try addStockDXVK(to: app)
+        let native = try DXVKLibrary.importArchive(try release("dxvk-3", arm64xFiles()), directory: dxvkLibrary()) { _ in }
+        let intel = try DXVKLibrary.importArchive(try release("dxvk-1", ["x64/d3d11.dll": dll(version1)]),
+                                                  directory: dxvkLibrary()) { _ in }
+        var job = request(app, nil, mode: .inPlace)
+        job.dxvk = native
+        _ = try PatchJob(request: job, log: { _ in }).run()
+        let live = dxvkDir(app.url)
+        let original = try Data(contentsOf: app.receiptURL)
+        let arm = live.appendingPathComponent("aarch64-windows")
+        let files = try Data(contentsOf: arm.appendingPathComponent("d3d9.dll"))
+        let token = CancellationToken()
+        job.dxvk = intel
+        XCTAssertThrowsError(try PatchJob(request: job, log: { _ in },
+                                          onStep: { if $0 == .signing { token.cancel() } }, token: token).run())
+        XCTAssertEqual(try Data(contentsOf: app.receiptURL), original)
+        XCTAssertEqual(try Data(contentsOf: arm.appendingPathComponent("d3d9.dll")), files)
+        try assertSigned(app.url)
+        _ = try PatchJob(request: job, log: { _ in }).run()
+        XCTAssertFalse(FileSafety.exists(arm))
+        XCTAssertEqual(PatchReceipt.read(app.receiptURL)?.dxvkARM64Files, [])
+        try assertSigned(app.url)
+    }
+
+    func testARM64XLegacyLibraryStillLoadsAndOldArchiveCanBeReimported() throws {
+        let files = arm64xFiles()
+        let releaseURL = try release("dxvk-gplasync-3.2.1", files.filter { !$0.key.hasPrefix("arm64x/") })
+        let legacy = try DXVKLibrary.importArchive(releaseURL, directory: dxvkLibrary()) { _ in }
+        let url = legacy.path.appendingPathComponent(DXVKLibrary.manifestName)
+        var manifest = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        manifest.removeValue(forKey: "arm64Files")
+        try JSONSerialization.data(withJSONObject: manifest).write(to: url)
+        let old = try XCTUnwrap(DXVKLibrary.list(directory: dxvkLibrary()).first)
+        XCTAssertNil(old.arm64Files)
+        let updated = try release(old.name, files)
+        _ = try DXVKLibrary.importArchive(updated, directory: dxvkLibrary()) { _ in }
+        let library = DXVKLibrary.list(directory: dxvkLibrary())
+        XCTAssertEqual(library.count, 1)
+        XCTAssertEqual(library.first?.arm64Files, ["d3d9.dll", "d3d11.dll", "dxgi.dll"])
+    }
+
     func testADXVK1BuildKeepsTheStockFilesItLeavesOut() throws {
         let (app, _) = try fixture()
         try addStockDXVK(to: app)

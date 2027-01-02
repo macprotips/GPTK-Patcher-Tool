@@ -32,7 +32,7 @@ extension StabilityTests {
         }
     }
 
-    private func previewFixture() throws -> CrossOverBundle {
+    func previewFixture() throws -> CrossOverBundle {
         let (app, _) = try fixture()
         let cx = app.sharedSupport
         try fm.removeItem(at: cx.appendingPathComponent("lib64/libMoltenVK.dylib"))

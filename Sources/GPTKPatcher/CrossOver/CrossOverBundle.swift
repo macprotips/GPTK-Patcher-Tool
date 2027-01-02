@@ -295,17 +295,18 @@ struct CrossOverBundle: Sendable {
             return file.needsFillModeNonSolid && supportsFillMode == false ? .missingFeature : nil
         }
 
-        // Both bottle types share i386. The x86_64 DLL is only loaded in Intel bottles.
+        // Both bottle types share i386, but load separate 64-bit libraries.
         let x64 = dxvkRequirements(for: dxvk, arch: "x86_64-windows")
         let x32 = dxvkRequirements(for: dxvk, arch: "i386-windows")
         let intel64 = risk(x64, in: "x86_64")
         let intel32 = risk(x32, in: "x86_64")
         let arm32 = risk(x32, in: "arm64")
-        let risks = [intel64, intel32, arm32].compactMap { $0 }
+        let arm64 = risk(dxvkRequirements(for: dxvk, arch: DXVKLibrary.armFolder), in: "arm64")
+        let risks = [intel64, intel32, arm64, arm32].compactMap { $0 }
         guard !risks.isEmpty else { return nil }
 
-        let bits = intel64 == nil ? "32-bit " : intel32 == nil && arm32 == nil ? "64-bit " : ""
-        let intelOnly = arm32 == nil && slots.contains("arm64")
+        let bits = intel64 == nil && arm64 == nil ? "32-bit " : intel32 == nil && arm32 == nil ? "64-bit " : ""
+        let intelOnly = arm32 == nil && arm64 == nil && slots.contains("arm64")
         let armOnly = intel64 == nil && intel32 == nil
         let bottles = intelOnly ? " in Intel bottles" : armOnly ? " in ARM64 bottles" : ""
         let games = "\(bits)DXVK games\(bottles)"

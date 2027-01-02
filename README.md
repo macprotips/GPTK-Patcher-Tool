@@ -27,6 +27,8 @@ The patcher runs KosmicKrisp during import to check compatibility.
 | [DXVK](https://github.com/Sikarugir-App/dxvk/releases) | Gcenx’s DXVK `.tar.gz`. Version 1.10.3 works with MoltenVK. For DXVK 2.x or later, use KosmicKrisp for your bottle’s architecture. |
 | [KosmicKrisp](https://github.com/Sikarugir-App/mesa-kosmickrisp/releases) | Use `kosmickrisp-arm64.zip` for ARM64 bottles in Preview or `kosmickrisp-x86_64.zip` for Intel bottles. Import both from the same release to cover both. Requires macOS 26 or later. |
 
+For 64-bit DXVK games in ARM64 bottles, use a release with ARM64X. If you imported it in 1.4.3 or earlier, add the archive again and repatch.
+
 ## After patching
 
 - **Graphics Settings** lets you set a frame rate cap, the Metal Performance HUD and Metal 4. Bottle settings override app defaults. Set DLSS in CrossOver for each bottle.

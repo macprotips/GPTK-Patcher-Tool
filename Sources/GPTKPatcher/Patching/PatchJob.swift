@@ -177,6 +177,7 @@ struct PatchJob {
                                         fillingFrom1x: build.runsOnMoltenVK, in: app, backup: changes.backup)
             receipt.dxvkBuild = build.name
             receipt.dxvkStock = app.relativePath(stock)
+            receipt.dxvkARM64Files = app.hasARM64Wine ? build.arm64Files : nil
             installed.names.append(build.displayName)
         }
         if !app.hasKosmicKrisp {

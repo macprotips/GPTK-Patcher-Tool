@@ -51,6 +51,7 @@ final class PatchEngine {
     private(set) var installedKosmicKrispName: String?
     /// The library builds a patch put in, by name. Nil for what CrossOver came with.
     private(set) var installedDXVKBuild: String?
+    private(set) var installedDXVKARM64Files: [String] = []
     private(set) var installedKosmicKrispRunsDXVK2: Bool?
 
     // MARK: Libraries
@@ -221,6 +222,7 @@ final class PatchEngine {
         installedDrivers = crossOver?.installedKosmicKrispArchitectures ?? []
         installedKosmicKrispName = receipt?.kosmicKrispBuild
         installedDXVKBuild = receipt?.dxvkBuild
+        installedDXVKARM64Files = crossOver.map { DXVKLibrary.armLibraries(in: $0.sharedSupport.appendingPathComponent("lib/dxvk")) } ?? []
         if !canRemoveKosmicKrisp { removingKosmicKrisp = false }
         installedKosmicKrispRunsDXVK2 = receipt?.kosmicKrispRunsDXVK2
         refreshGraphicsWarning()

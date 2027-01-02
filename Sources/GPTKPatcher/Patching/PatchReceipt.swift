@@ -20,6 +20,7 @@ struct PatchReceipt: Codable {
     var moltenVKSlots: [String]?
     var dxvkBuild: String?
     var dxvkStock: String?
+    var dxvkARM64Files: [String]?
     var kosmicKrispBuild: String?
     var kosmicKrispArchitectures: [String]?
     /// Whether that build runs upstream DXVK 2.x. Nil when unknown.

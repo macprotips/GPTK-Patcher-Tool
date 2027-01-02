@@ -47,7 +47,10 @@ extension PatchEngine {
     }
 
     /// Version numbers alone cannot distinguish DXVK forks.
-    var dxvkIsInstalled: Bool { selectedDXVK.map { $0.name == installedDXVKBuild } == true }
+    var dxvkIsInstalled: Bool {
+        guard let build = selectedDXVK, build.name == installedDXVKBuild else { return false }
+        return crossOver?.hasARM64Wine != true || (build.arm64Files ?? []) == installedDXVKARM64Files
+    }
 
     var canRemoveKosmicKrisp: Bool { crossOverHasKosmicKrisp && installedKosmicKrispName != nil }
 

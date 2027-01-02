@@ -125,6 +125,10 @@ extension NotProton {
             guard backup == prefix + layer + ".stock", FileManager.default.fileExists(atPath: dll.path) else { throw incomplete }
             paths += [layer, layer + ".stock"]
         }
+        if let files = receipt.dxvkARM64Files, !files.isEmpty {
+            guard receipt.dxvkBuild != nil, app.hasARM64Wine,
+                  DXVKLibrary.validARMFiles(files, in: app.sharedSupport.appendingPathComponent("lib/dxvk")) else { throw incomplete }
+        }
         if receipt.kosmicKrispBuild != nil {
             let installed = app.installedKosmicKrispArchitectures
             let expected = receipt.kosmicKrispArchitectures.map(Set.init) ?? installed

@@ -10,6 +10,8 @@ struct DXVKBuild: Identifiable, Hashable, Sendable {
     let importedAt: Date
     /// Sikarugir builds do not require fillModeNonSolid.
     var bySikarugir = false
+    /// Older imports did not retain ARM64X files.
+    var arm64Files: [String]?
 
     var id: String { name }
 
@@ -40,11 +42,12 @@ struct DXVKRequirements {
     }
 }
 
-/// Map release folders x64 and x32 to CrossOver’s Windows library directories.
+/// Map DXVK release folders to CrossOver’s Windows library directories.
 enum DXVKLibrary {
     static let directory = BuildLibrary.directory("DXVK")
 
     static let manifestName = "dxvk.json"
+    static let armFolder = "aarch64-windows"
 
     static func displayName(for name: String) -> String {
         let lower = name.lowercased()
@@ -64,6 +67,7 @@ enum DXVKLibrary {
         var runsOnMoltenVK: Bool
         var importedAt: Date
         var sourceName: String?
+        var arm64Files: [String]?
     }
 
     static func isValid(_ folder: URL) -> Bool {
@@ -80,7 +84,8 @@ enum DXVKLibrary {
     private static func build(at path: URL, _ manifest: Manifest) -> DXVKBuild {
         DXVKBuild(name: manifest.name, version: manifest.version, runsOnMoltenVK: manifest.runsOnMoltenVK,
                   path: path, importedAt: manifest.importedAt,
-                  bySikarugir: isSikarugir(path.appendingPathComponent("x86_64-windows/d3d11.dll")))
+                  bySikarugir: isSikarugir(path.appendingPathComponent("x86_64-windows/d3d11.dll")),
+                  arm64Files: manifest.arm64Files)
     }
 
     static func importArchive(_ archive: URL, directory: URL = Self.directory, token: CancellationToken? = nil,
@@ -88,12 +93,12 @@ enum DXVKLibrary {
         try BuildLibrary.withImportFolders(in: directory) { unpacked, staging in
             try BuildLibrary.unpack(archive, into: unpacked, token: token, log: log)
             let fm = FileManager.default
-            let folders = architectureFolders(under: unpacked)
+            let folders = try architectureFolders(under: unpacked)
             guard let x64 = folders["x86_64-windows"] else {
                 throw PatchError.io("That archive doesn't contain a DXVK build. Expected an x64 folder with d3d11.dll inside, like the dxvk-x.y.z.tar.gz from a DXVK release.")
             }
             let runsOnMoltenVK = isVersion1(x64.appendingPathComponent("d3d11.dll"))
-            // DXVK 1.x draws through Wine's own dxgi, and breaks D3D10 and D3D11 games with another.
+            // DXVK 1.x draws through Wine's own dxgi.
             let wanted = libraries.filter { !runsOnMoltenVK || $0 != "dxgi.dll" }
             for (arch, source) in folders {
                 let target = staging.appendingPathComponent(arch, isDirectory: true)
@@ -104,11 +109,15 @@ enum DXVKLibrary {
                     if try markAsBuiltin(dll) { log("Marked \(arch)/\(file) as a Wine built-in DLL") }
                 }
             }
+            let armFiles = armLibraries(in: staging)
+            if folders[armFolder] != nil, !validARMFiles(armFiles, in: staging) {
+                throw PatchError.io("The ARM64X files are incomplete or have the wrong architecture. Choose a complete DXVK release.")
+            }
             try BuildLibrary.clean(staging, token: token)
 
             let name = BuildLibrary.stem(of: archive.lastPathComponent)
             let manifest = Manifest(name: name, version: BuildLibrary.version(in: name), runsOnMoltenVK: runsOnMoltenVK,
-                                    importedAt: Date(), sourceName: archive.lastPathComponent)
+                                    importedAt: Date(), sourceName: archive.lastPathComponent, arm64Files: armFiles)
             try JSONFile.write(manifest, to: staging.appendingPathComponent(manifestName))
             let build = build(at: try BuildLibrary.store(staging, as: name, in: directory), manifest)
             log("Added \(build.displayName) to the library.")
@@ -118,25 +127,43 @@ enum DXVKLibrary {
 
     static func remove(_ build: DXVKBuild) throws { try BuildLibrary.remove(build.path, from: directory) }
 
-    /// Use the shallowest 64-bit build and its 32-bit sibling.
-    static func architectureFolders(under root: URL) -> [String: URL] {
+    /// Only combine architectures from the same release directory.
+    static func architectureFolders(under root: URL) throws -> [String: URL] {
         guard let walker = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil,
                                                           options: [.skipsHiddenFiles]) else { return [:] }
-        var x64: [URL] = [], x32: [URL] = []
-        for case let url as URL in walker where url.lastPathComponent.lowercased() == "d3d11.dll" {
-            let folder = url.deletingLastPathComponent()
-            switch folder.lastPathComponent.lowercased() {
-            case "x64", "x86_64-windows": x64.append(folder)
-            case "x32", "i386-windows": x32.append(folder)
-            default: break
-            }
+        let fm = FileManager.default
+        var x64: [URL] = []
+        for case let url as URL in walker where ["x64", "x86_64-windows"].contains(url.lastPathComponent.lowercased()) {
+            if fm.fileExists(atPath: url.appendingPathComponent("d3d11.dll").path) { x64.append(url) }
         }
         guard let main = x64.min(by: { $0.pathComponents.count < $1.pathComponents.count }) else { return [:] }
         var found = ["x86_64-windows": main]
-        if let pair = x32.first(where: { $0.deletingLastPathComponent() == main.deletingLastPathComponent() }) {
-            found["i386-windows"] = pair
+        let siblings = try fm.contentsOfDirectory(at: main.deletingLastPathComponent(), includingPropertiesForKeys: nil)
+        for folder in siblings where fm.isDirectory(folder) {
+            switch folder.lastPathComponent.lowercased() {
+            case "x32", "i386-windows":
+                if fm.fileExists(atPath: folder.appendingPathComponent("d3d11.dll").path) { found["i386-windows"] = folder }
+            case "arm64x", armFolder:
+                guard found[armFolder] == nil else { throw PatchError.io("The archive contains two ARM64 DXVK folders.") }
+                found[armFolder] = folder
+            default: break
+            }
         }
         return found
+    }
+
+    static func armLibraries(in root: URL) -> [String] {
+        let folder = root.appendingPathComponent(armFolder)
+        return libraries.filter { FileSafety.exists(folder.appendingPathComponent($0)) }
+    }
+
+    static func validARMFiles(_ expected: [String], in root: URL) -> Bool {
+        let folder = root.appendingPathComponent(armFolder)
+        guard expected.contains("d3d11.dll"), armLibraries(in: root) == expected else { return false }
+        for name in ["d3d9.dll", "dxgi.dll"] where !expected.contains(name) {
+            if FileSafety.exists(root.appendingPathComponent("x86_64-windows/" + name)) { return false }
+        }
+        return expected.allSatisfy { WindowsDLL.machine(folder.appendingPathComponent($0)) == 0xaa64 }
     }
 
     // MARK: Build identification

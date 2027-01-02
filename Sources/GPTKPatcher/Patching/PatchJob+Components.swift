@@ -50,6 +50,11 @@ extension PatchJob {
             throw PatchError.io("This CrossOver has no \(kind) folder. Choose Unchanged for \(kind).")
         }
         try FileSafety.validateLinks(in: build)
+        let armFiles = kind == "DXVK" ? request.dxvk?.arm64Files ?? [] : []
+        if kind == "DXVK", !armFiles.isEmpty || FileSafety.exists(build.appendingPathComponent(DXVKLibrary.armFolder)),
+           !DXVKLibrary.validARMFiles(armFiles, in: build) {
+            throw PatchError.io("The ARM64X files in the DXVK library are damaged. Add the DXVK release again.")
+        }
         try FileSafety.requireContained(dir, in: copy.url)
         try FileSafety.requireContained(stock, in: copy.url)
         try backup.capture(dir)
@@ -69,6 +74,9 @@ extension PatchJob {
             try Shell.check("/bin/chmod", ["-R", "u+w", new.path], token: token)
             try Quarantine.strip(under: new, token: token)
 
+            if kind == "DXVK", !copy.hasARM64Wine, !armFiles.isEmpty {
+                try fm.removeItem(at: new.appendingPathComponent(DXVKLibrary.armFolder))
+            }
             // Releases are often Intel only, and CrossOver Preview needs its ARM64 files too.
             for arch in try visibleItems(in: stock) {
                 let (source, target) = (stock.appendingPathComponent(arch), new.appendingPathComponent(arch))
@@ -81,6 +89,9 @@ extension PatchJob {
                         log("Kept the stock \(arch)/\(file); this build does not ship it.")
                     }
                 }
+            }
+            if copy.hasARM64Wine, !armFiles.isEmpty, !DXVKLibrary.validARMFiles(armFiles, in: new) {
+                throw PatchError.io("The ARM64X DXVK files could not be verified.")
             }
             guard isComplete(new) else {
                 throw PatchError.io("\(name) did not install correctly: \(marker) is missing afterwards.")

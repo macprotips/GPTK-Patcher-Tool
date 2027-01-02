@@ -221,10 +221,12 @@ private struct DXVKRow: View {
         if engine.dxvkBuilds.isEmpty, engine.installedDXVK == nil { return "Drop a DXVK release here" }
         var notes: [String] = []
         if engine.dxvkBuilds.isEmpty { notes.append("Drop a DXVK release here") }
-        if let build = engine.selectedDXVK {
-            // CrossOver runs 64-bit games on Wine's own graphics there.
-            if engine.crossOver?.hasARM64Wine == true,
-               !FileManager.default.isDirectory(build.path.appendingPathComponent("aarch64-windows")) {
+        if engine.crossOver?.hasARM64Wine == true {
+            let current = engine.dxvkBuilds.first { $0.name == engine.installedDXVKBuild }
+            if let build = engine.selectedDXVK ?? current, build.arm64Files == nil,
+               engine.selectedDXVK != nil || engine.installedDXVKARM64Files.isEmpty {
+                notes.append("Reimport a release with ARM64X for 64-bit games in ARM64 bottles")
+            } else if let build = engine.selectedDXVK, build.arm64Files?.isEmpty == true {
                 let has32 = FileManager.default.isDirectory(build.path.appendingPathComponent("i386-windows"))
                 notes.append(has32 ? "ARM64 bottles use this build for 32-bit games only" : "Intel bottles only")
             }
